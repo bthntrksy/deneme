@@ -1,8 +1,24 @@
-HELP.md
-target/
-.mvn/wrapper/maven-wrapper.jar
-!**/src/main/**/target/
-!**/src/test/**/target/
+# ==========================================
+# 1. Frontend & Expo (React Native)
+# ==========================================
+frontend/node_modules/
+frontend/.expo/
+frontend/dist/
+frontend/web-build/
+frontend/expo-env.d.ts
+frontend/.metro-health-check*
+
+# Native generated folders (Eğer native klasörleri git'e dahil etmek istemiyorsanız)
+frontend/ios/
+frontend/android/
+
+# ==========================================
+# 2. Backend (Java / Spring Boot)
+# ==========================================
+backend/main-service/target/
+backend/main-service/.mvn/wrapper/maven-wrapper.jar
+!backend/main-service/**/src/main/**/target/
+!backend/main-service/**/src/test/**/target/
 
 ### STS ###
 .apt_generated
@@ -29,25 +45,43 @@ build/
 !**/src/main/**/build/
 !**/src/test/**/build/
 
-### VS Code ###
-.vscode/
+# ==========================================
+# 3. Optimization Engine (Python)
+# ==========================================
+backend/optimization-engine/__pycache__/
+backend/optimization-engine/*.pyc
+backend/optimization-engine/*.pyo
+backend/optimization-engine/*.pyd
+backend/optimization-engine/.venv/
+backend/optimization-engine/venv/
+backend/optimization-engine/env/
 
-### Python / Optimization Engine ###
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.venv/
-venv/
-env/
-
-### Environment & Secrets ###
+# ==========================================
+# 4. Genel Güvenlik, Ortam ve Çalışma Dosyaları
+# ==========================================
+# Environment & Secrets (Asla commitlenmemeli)
 .env
 .env.local
+.env*.local
 k8s/secrets.yaml
 
-### Uploads & Runtime Files ###
+# Uploads & Runtime Files (Dekontlar vb.)
 uploads/
 *.log
 *.sqlite
 *.sqlite-journal
+
+# Native Mobile Keys & Certificates
+*.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.pem
+
+# OS / Editor Specific
+.DS_Store
+.vscode/
+*.tsbuildinfo
