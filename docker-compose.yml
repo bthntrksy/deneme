@@ -1,0 +1,132 @@
+
+name: tripoqus
+
+services:
+
+  # Java Spring Boot Main Service
+  main-service:
+    build:
+      context: ./backend/main-service
+      dockerfile: Dockerfile
+
+    container_name: tripoqus-main-service
+    restart: unless-stopped
+
+    environment:
+      TZ: UTC
+
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      DB_USERNAME: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+
+      OPTIMIZATION_ENGINE_URL: http://optimization-engine:8000
+
+    ports:
+      - "127.0.0.1:${MAIN_SERVICE_PORT:-8080}:8080"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+      redis:
+        condition: service_healthy
+
+    networks:
+      - tripoqus-network
+
+  # PostgreSQL + PostGIS
+  postgres:
+    image: postgis/postgis:16-3.7
+    container_name: tripoqus-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: UTC
+
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    networks:
+      - tripoqus-network
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # Redis
+  redis:
+    image: redis:7.4-alpine
+    container_name: tripoqus-redis
+    restart: unless-stopped
+
+    command: ["redis-server", "--appendonly", "yes"]
+
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+
+    volumes:
+      - redis_data:/data
+
+    networks:
+      - tripoqus-network
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Python Optimization Engine
+  optimization-engine:
+    build:
+      context: ./backend/optimization-engine
+      dockerfile: Dockerfile
+
+    container_name: tripoqus-optimization-engine
+    restart: unless-stopped
+
+    environment:
+      ENVIRONMENT: development
+      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      LLM_API_KEYS: ${LLM_API_KEYS:-}
+      LLM_MAX_REQUESTS_PER_KEY: ${LLM_MAX_REQUESTS_PER_KEY:-19}
+      ROUTING_PROVIDER: ${ROUTING_PROVIDER:-OPENROUTESERVICE}
+      ORS_API_KEY: ${ORS_API_KEY:-}
+      OSRM_BASE_URL: ${OSRM_BASE_URL:-http://router.project-osrm.org}
+
+    ports:
+      - "127.0.0.1:${OPTIMIZATION_ENGINE_PORT:-8000}:8000"
+
+    networks:
+      - tripoqus-network
+
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+
+
+# Persistent Storage
+volumes:
+  postgres_data:
+  redis_data:
+
+# Service Communication
+networks:
+  tripoqus-network:
+    driver: bridge

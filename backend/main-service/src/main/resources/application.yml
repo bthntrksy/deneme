@@ -1,1 +1,56 @@
-spring.application.name=backend
+
+spring:
+  application:
+    name: tripoqus-main-service
+
+  # PostgreSQL
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+
+  # Hibernate / JPA
+  jpa:
+    hibernate:
+      ddl-auto: none
+
+    open-in-view: false
+    show-sql: false
+
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          time_zone: UTC
+
+  # Redis
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      timeout: 5s
+
+  # Flyway
+  flyway:
+    enabled: false
+    locations: classpath:db/migration
+
+# HTTP Server
+server:
+  port: 8080
+
+# Optimization Engine
+optimization:
+  base-url: ${OPTIMIZATION_ENGINE_URL}
+
+# Actuator
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+  endpoint:
+    health:
+      show-details: never
