@@ -17,6 +17,8 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import org.hibernate.annotations.Immutable;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -50,7 +52,8 @@ public class FinancialLedgerEntry {
     @Column(name = "entry_type", length = 30, nullable = false, updatable = false)
     private FinancialLedgerEntryType entryType;
 
-    @Column(name = "direction", length = 6, nullable = false, updatable = false, columnDefinition = "CHAR(6) CHECK (direction IN ('CREDIT', 'DEBIT'))")
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "direction",nullable = false,length = 6,columnDefinition = "CHAR(6)")
     private String direction;
 
     @Column(name = "amount", precision = 12, scale = 2, nullable = false, updatable = false, columnDefinition = "NUMERIC(12, 2) CHECK (amount > 0)")
