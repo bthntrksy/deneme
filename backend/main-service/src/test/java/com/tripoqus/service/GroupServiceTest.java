@@ -24,6 +24,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
+import com.tripoqus.service.impl.GroupAccessServiceImpl;
+import com.tripoqus.service.impl.GroupServiceImpl;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -53,8 +55,8 @@ class GroupServiceTest {
 
     @BeforeEach
     void setUp() {
-        groupAccessService = new GroupAccessService(groupMemberRepository);
-        groupService = new GroupService(
+        groupAccessService = new GroupAccessServiceImpl(groupMemberRepository);
+        groupService = new GroupServiceImpl(
             groupRepository,
             groupMemberRepository,
             userRepository,

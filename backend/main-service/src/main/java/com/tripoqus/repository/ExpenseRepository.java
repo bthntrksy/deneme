@@ -1,0 +1,55 @@
+package com.tripoqus.repository;
+
+import com.tripoqus.entity.Expense;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
+
+    @Query("""
+        SELECT e
+        FROM Expense e
+        JOIN FETCH e.paidByUser
+        JOIN FETCH e.createdByUser
+        LEFT JOIN FETCH e.cancelledByUser
+        WHERE e.group.id = :groupId
+          AND e.isDeleted = false
+        ORDER BY e.expenseDate DESC, e.createdAt DESC
+        """)
+    List<Expense> findAllByGroupIdWithUsers(@Param("groupId") UUID groupId);
+
+    @Query("""
+        SELECT e
+        FROM Expense e
+        JOIN FETCH e.paidByUser
+        JOIN FETCH e.createdByUser
+        LEFT JOIN FETCH e.cancelledByUser
+        WHERE e.group.id = :groupId
+          AND e.id = :expenseId
+          AND e.isDeleted = false
+        """)
+    Optional<Expense> findByGroupIdAndIdWithUsers(
+        @Param("groupId") UUID groupId,
+        @Param("expenseId") UUID expenseId
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        SELECT e
+        FROM Expense e
+        WHERE e.group.id = :groupId
+          AND e.id = :expenseId
+          AND e.isDeleted = false
+        """)
+    Optional<Expense> findByGroupIdAndIdForUpdate(
+        @Param("groupId") UUID groupId,
+        @Param("expenseId") UUID expenseId
+    );
+}
