@@ -4,6 +4,7 @@ import com.tripoqus.entity.Expense;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -52,4 +53,15 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
         @Param("groupId") UUID groupId,
         @Param("expenseId") UUID expenseId
     );
+
+    @Modifying(flushAutomatically = true)
+    @Query("""
+        UPDATE Expense e
+        SET e.hasSettledPaymentLock = true
+        WHERE e.group.id = :groupId
+          AND e.status = com.tripoqus.entity.enums.ExpenseStatus.ACTIVE
+          AND e.isDeleted = false
+          AND e.hasSettledPaymentLock = false
+        """)
+    int lockActiveExpensesByGroupId(@Param("groupId") UUID groupId);
 }

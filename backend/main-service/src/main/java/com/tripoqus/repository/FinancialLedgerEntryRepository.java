@@ -52,4 +52,6 @@ public interface FinancialLedgerEntryRepository extends JpaRepository<FinancialL
         ORDER BY fle.createdAt ASC, fle.id ASC
         """)
     List<FinancialLedgerEntry> findAllByGroupIdWithUser(@Param("groupId") UUID groupId);
+
+    boolean existsBySourcePaymentId(UUID sourcePaymentId);
 }

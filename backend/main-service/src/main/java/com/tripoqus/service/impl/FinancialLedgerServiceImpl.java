@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.tripoqus.entity.SettlementPayment;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -131,5 +132,42 @@ public class FinancialLedgerServiceImpl implements FinancialLedgerService {
                 "Zero-sum invariant violated for group " + groupId + ": sum=" + total
             );
         }
+    }
+    
+    @Override
+    @Transactional
+    public void recordSettlementEntries(SettlementPayment payment) {
+        if (payment == null || payment.getId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Settlement payment is required");
+        }
+
+        if (financialLedgerEntryRepository.existsBySourcePaymentId(payment.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Settlement payment ledger entries already exist");
+        }
+
+        FinancialLedgerEntry sentEntry = new FinancialLedgerEntry();
+        sentEntry.setGroup(payment.getGroup());
+        sentEntry.setUser(payment.getFromUser());
+        sentEntry.setEntryType(FinancialLedgerEntryType.SETTLEMENT_SENT);
+        sentEntry.setDirection(DIRECTION_CREDIT);
+        sentEntry.setAmount(payment.getAmount());
+        sentEntry.setCurrency(payment.getCurrency());
+        sentEntry.setSourcePayment(payment);
+        sentEntry.setDescription("Settlement sent to " + payment.getToUser().getFullName());
+
+        FinancialLedgerEntry receivedEntry = new FinancialLedgerEntry();
+        receivedEntry.setGroup(payment.getGroup());
+        receivedEntry.setUser(payment.getToUser());
+        receivedEntry.setEntryType(FinancialLedgerEntryType.SETTLEMENT_RECEIVED);
+        receivedEntry.setDirection(DIRECTION_DEBIT);
+        receivedEntry.setAmount(payment.getAmount());
+        receivedEntry.setCurrency(payment.getCurrency());
+        receivedEntry.setSourcePayment(payment);
+        receivedEntry.setDescription("Settlement received from " + payment.getFromUser().getFullName());
+
+        financialLedgerEntryRepository.saveAll(List.of(sentEntry, receivedEntry));
+        financialLedgerEntryRepository.flush();
+
+        verifyZeroSumInvariant(payment.getGroup().getId());
     }
 }
