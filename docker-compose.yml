@@ -24,6 +24,8 @@ services:
 
       OPTIMIZATION_ENGINE_URL: http://optimization-engine:8000
 
+      JWT_SECRET_BASE64: ${JWT_SECRET_BASE64:-}
+      
     ports:
       - "127.0.0.1:${MAIN_SERVICE_PORT:-8080}:8080"
 

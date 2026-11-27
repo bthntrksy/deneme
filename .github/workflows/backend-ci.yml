@@ -33,7 +33,13 @@ jobs:
         uses: actions/checkout@v6
         with:
           persist-credentials: false
-
+      
+      - name: Generate temporary JWT signing key
+        run: |
+          key="$(openssl rand -base64 32)"
+          echo "::add-mask::$key"
+          echo "JWT_SECRET_BASE64=$key" >> "$GITHUB_ENV"
+      
       - name: Validate Compose configuration
         run: docker compose -f docker-compose.yml -f compose.test.yml config --quiet
 

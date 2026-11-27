@@ -17,6 +17,8 @@ services:
 
       OPTIMIZATION_ENGINE_URL: http://optimization-engine:8000
 
+      JWT_SECRET_BASE64: ${JWT_SECRET_BASE64:-}
+
     entrypoint: ["./mvnw"]
     command: ["-B", "test"]
 

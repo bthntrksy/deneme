@@ -3,6 +3,8 @@ package com.tripoqus.repository;
 
 import com.tripoqus.entity.RefreshToken;
 
+import com.tripoqus.entity.enums.UserStatus;
+import java.time.OffsetDateTime;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -35,5 +37,23 @@ public interface RefreshTokenRepository
     List<RefreshToken> findUnrevokedByUserIdAndFamilyId(
         @Param("userId") UUID userId,
         @Param("familyId") UUID familyId
+    );
+
+    @Query("""
+        SELECT CASE WHEN COUNT(rt) > 0
+            THEN true ELSE false END
+        FROM RefreshToken rt
+        WHERE rt.user.id = :userId
+        AND rt.familyId = :familyId
+        AND rt.isRevoked = false
+        AND rt.expiresAt > :now
+        AND rt.user.isDeleted = false
+        AND rt.user.status = :status
+        """)
+    boolean existsActiveSession(
+            @Param("userId") UUID userId,
+            @Param("familyId") UUID familyId,
+            @Param("now") OffsetDateTime now,
+            @Param("status") UserStatus status
     );
 }

@@ -57,3 +57,12 @@ management:
   endpoint:
     health:
       show-details: never
+
+# JWT Configuration
+tripoqus:
+  jwt:
+    secret-base64: ${JWT_SECRET_BASE64:}
+    issuer: tripoqus
+    audience: tripoqus-api
+    access-ttl: 15m
+    refresh-ttl: 7d
