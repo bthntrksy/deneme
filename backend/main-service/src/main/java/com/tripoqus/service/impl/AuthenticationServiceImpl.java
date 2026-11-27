@@ -16,7 +16,7 @@ import com.tripoqus.security.RefreshTokenGenerator;
 import com.tripoqus.service.AuthenticationService;
 import com.tripoqus.service.JwtService;
 import com.tripoqus.service.TokenBlacklistService;
-
+import com.tripoqus.dto.request.LogoutRequest;
 import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,8 +41,7 @@ import java.util.UUID;
 public class AuthenticationServiceImpl implements AuthenticationService {
 
     private static final Logger log = LoggerFactory.getLogger(
-            AuthenticationServiceImpl.class
-    );
+            AuthenticationServiceImpl.class);
 
     private final TokenBlacklistService tokenBlacklistService;
 
@@ -75,8 +74,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         this.tokenBlacklistService = tokenBlacklistService;
 
         this.dummyPasswordHash = passwordEncoder.encode(
-                UUID.randomUUID().toString()
-        );
+                UUID.randomUUID().toString());
     }
 
     // =============================================
@@ -92,8 +90,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         if (email.length() > 255) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Email is too long"
-            );
+                    "Email is too long");
         }
 
         if (userRepository.existsByEmail(email)) {
@@ -106,8 +103,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         user.setFullName(request.fullName().strip());
 
         user.setPasswordHash(
-                passwordEncoder.encode(request.password())
-        );
+                passwordEncoder.encode(request.password()));
 
         user.setStatus(UserStatus.ACTIVE);
         user.setIsDeleted(false);
@@ -150,8 +146,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
         boolean passwordMatches = passwordEncoder.matches(
                 request.password(),
-                storedHash
-        );
+                storedHash);
 
         if (user == null
                 || !hasPassword
@@ -169,8 +164,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
                 familyId,
                 deviceInfo,
                 ipAddress,
-                null
-        );
+                null);
     }
 
     // =============================================
@@ -185,8 +179,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
             InetAddress ipAddress) {
 
         String tokenHash = refreshTokenGenerator.hash(
-                request.refreshToken()
-        );
+                request.refreshToken());
 
         // Find the token owner without loading the token entity
         UUID userId = refreshTokenRepository
@@ -213,8 +206,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
                 revokeTokenFamily(
                         userId,
                         currentToken.getFamilyId(),
-                        now
-                );
+                        now);
 
                 log.warn("Refresh token reuse detected");
 
@@ -242,8 +234,55 @@ public class AuthenticationServiceImpl implements AuthenticationService {
                 currentToken.getFamilyId(),
                 deviceInfo,
                 ipAddress,
-                currentToken
-        );
+                currentToken);
+    }
+
+    // =============================================
+    // LOGOUT
+    // =============================================
+
+    @Override
+    @Transactional
+    public void logout(
+            LogoutRequest request,
+            UUID actorUserId,
+            UUID familyId) {
+
+        // Lock the user to serialize authentication operations
+        User user = userRepository
+                .findByIdForUpdate(actorUserId)
+                .orElseThrow(this::invalidRefreshToken);
+
+        // Validate account status
+        if (Boolean.TRUE.equals(user.getIsDeleted())
+                || user.getStatus() != UserStatus.ACTIVE) {
+
+            throw invalidRefreshToken();
+        }
+
+        // Hash the provided refresh token
+        String tokenHash = refreshTokenGenerator.hash(
+                request.refreshToken());
+
+        // Find the refresh token
+        RefreshToken refreshToken = refreshTokenRepository
+                .findByTokenHash(tokenHash)
+                .orElseThrow(this::invalidRefreshToken);
+
+        // Verify token ownership and session identity
+        if (!actorUserId.equals(
+                refreshToken.getUser().getId())
+                || !familyId.equals(
+                        refreshToken.getFamilyId())) {
+
+            throw invalidRefreshToken();
+        }
+
+        // Revoke the entire session
+        revokeTokenFamily(
+                actorUserId,
+                familyId,
+                OffsetDateTime.now(ZoneOffset.UTC));
     }
 
     // =============================================
@@ -272,8 +311,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         refreshToken.setTokenHash(tokenHash);
 
         refreshToken.setDeviceInfo(
-                normalizeDeviceInfo(deviceInfo)
-        );
+                normalizeDeviceInfo(deviceInfo));
 
         refreshToken.setIpAddress(ipAddress);
         refreshToken.setExpiresAt(refreshExpiresAt);
@@ -294,21 +332,18 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
         Jwt accessToken = jwtService.createAccessToken(
                 user.getId(),
-                familyId
-        );
+                familyId);
 
         long accessExpiresIn = Duration.between(
                 accessToken.getIssuedAt(),
-                accessToken.getExpiresAt()
-        ).toSeconds();
+                accessToken.getExpiresAt()).toSeconds();
 
         return new AuthResponse(
                 accessToken.getTokenValue(),
                 rawRefreshToken,
                 "Bearer",
                 accessExpiresIn,
-                jwtProperties.refreshTtl().toSeconds()
-        );
+                jwtProperties.refreshTtl().toSeconds());
     }
 
     // =============================================
@@ -323,8 +358,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         var tokens = refreshTokenRepository
                 .findUnrevokedByUserIdAndFamilyId(
                         userId,
-                        familyId
-                );
+                        familyId);
 
         for (RefreshToken token : tokens) {
             token.setIsRevoked(true);
@@ -348,20 +382,17 @@ public class AuthenticationServiceImpl implements AuthenticationService {
                         } catch (RuntimeException ex) {
                             log.error(
                                     "Unable to blacklist revoked session in Redis",
-                                    ex
-                            );
+                                    ex);
                         }
                     }
-                }
-        );
+                });
     }
 
     private ResponseStatusException invalidRefreshToken() {
 
         return new ResponseStatusException(
                 HttpStatus.UNAUTHORIZED,
-                "Invalid or expired refresh token"
-        );
+                "Invalid or expired refresh token");
     }
 
     private String normalizeEmail(String email) {
@@ -383,8 +414,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         if (codePointCount > 255) {
             return value.substring(
                     0,
-                    value.offsetByCodePoints(0, 255)
-            );
+                    value.offsetByCodePoints(0, 255));
         }
 
         return value;
@@ -396,8 +426,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
                 user.getId(),
                 user.getEmail(),
                 user.getFullName(),
-                user.getAvatarUrl()
-        );
+                user.getAvatarUrl());
     }
 
     private boolean isDuplicateEmailViolation(Throwable exception) {
@@ -423,15 +452,13 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
         return new ResponseStatusException(
                 HttpStatus.CONFLICT,
-                "Email already exists"
-        );
+                "Email already exists");
     }
 
     private ResponseStatusException invalidCredentials() {
 
         return new ResponseStatusException(
                 HttpStatus.UNAUTHORIZED,
-                "Invalid email or password"
-        );
+                "Invalid email or password");
     }
 }
