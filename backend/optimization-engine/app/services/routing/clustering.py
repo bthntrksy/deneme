@@ -59,3 +59,49 @@ def cluster_places_by_day(
         non_empty_clusters.append([])
 
     return non_empty_clusters[:days]
+
+def day_centers(
+    day_clusters: list[list[PlaceNode]],
+    accommodation: AccommodationNode,
+) -> list[tuple[float, float]]:
+    centers: list[tuple[float, float]] = []
+    for group in day_clusters:
+        if group:
+            centers.append(
+                (
+                    sum(p.lat for p in group) / len(group),
+                    sum(p.lng for p in group) / len(group),
+                )
+            )
+        else:
+            centers.append((accommodation.lat, accommodation.lng))
+    return centers
+
+
+def assign_restaurants_to_days(
+    restaurants: list[PlaceNode],
+    centers: list[tuple[float, float]],
+    per_day: int,
+) -> list[list[PlaceNode]]:
+    assigned: list[list[PlaceNode]] = [[] for _ in centers]
+    remaining = list(restaurants)
+
+    for _ in range(per_day):
+        for day_idx, (center_lat, center_lng) in enumerate(centers):
+            if not remaining:
+                break
+            nearest = min(
+                remaining,
+                key=lambda r: haversine_km(center_lat, center_lng, r.lat, r.lng),
+            )
+            assigned[day_idx].append(nearest)
+            remaining.remove(nearest)
+
+    for restaurant in remaining:
+        day_idx = min(
+            range(len(centers)),
+            key=lambda i: haversine_km(centers[i][0], centers[i][1], restaurant.lat, restaurant.lng),
+        )
+        assigned[day_idx].append(restaurant)
+
+    return assigned

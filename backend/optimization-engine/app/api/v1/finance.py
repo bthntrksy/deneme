@@ -1,11 +1,11 @@
 from fastapi import APIRouter
 
-from app.schemas.finance import SettlementRequest, SettlementResponse
+from app.schemas.finance import MinTransferRequest, MinTransferResponse
 from app.services.finance.settlement import calculate_min_transfers
 
-router = APIRouter(prefix="/finance", tags=["Finance"])
+router = APIRouter(prefix="/optimize/finance", tags=["Finance"])
 
 
-@router.post("/settlement", response_model=SettlementResponse)
-async def optimize_settlement(payload: SettlementRequest) -> SettlementResponse:
+@router.post("/min-transfer", response_model=MinTransferResponse)
+async def optimize_min_transfer(payload: MinTransferRequest) -> MinTransferResponse:
     return calculate_min_transfers(payload)

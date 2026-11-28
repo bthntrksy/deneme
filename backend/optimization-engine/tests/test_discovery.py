@@ -1,4 +1,6 @@
 import json
+from decimal import Decimal
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +13,19 @@ from app.services.discovery import recommender
 client = TestClient(app)
 
 
+def _fake_gemini(monkeypatch, items: list[dict], expected_key: str = "dummy-key-1") -> None:
+    async def fake_post(self, url, *args, **kwargs):
+        assert kwargs["headers"]["x-goog-api-key"] == expected_key
+        payload = {"candidates": [{"content": {"parts": [{"text": json.dumps(items)}]}}]}
+        return httpx.Response(
+            status_code=200,
+            json=payload,
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+
 @pytest.mark.anyio
 async def test_discovery_falls_back_to_heuristic_without_keys():
     empty_rotator = APIKeyRotator(keys=[], max_requests_per_key=19)
@@ -18,6 +33,7 @@ async def test_discovery_falls_back_to_heuristic_without_keys():
         city="Ankara",
         lat=39.9208,
         lng=32.8541,
+        currency="TRY",
         interests=["museum", "history"],
         dietary_preferences=["vegan"],
         max_results=2,
@@ -47,47 +63,97 @@ async def test_discovery_falls_back_to_heuristic_without_keys():
     assert len(result.places) == 2
     assert result.places[0].place_id == "c1"
     assert result.places[0].match_score > result.places[1].match_score
+    for place in result.places:
+        assert place.hours_confidence == "AI_ESTIMATED"
+        assert place.currency == "TRY"
+        assert place.estimated_cost > 0
+
+
+@pytest.mark.anyio
+async def test_heuristic_keeps_source_hours_and_known_cost():
+    empty_rotator = APIKeyRotator(keys=[], max_requests_per_key=19)
+    request = DiscoveryRequest(
+        city="Roma",
+        lat=41.9028,
+        lng=12.4964,
+        currency="EUR",
+        budget_level="high",
+        candidate_places=[
+            CandidatePlace(
+                place_id="osm_1",
+                name="Musei Capitolini",
+                category="museum",
+                lat=41.8933,
+                lng=12.4828,
+                opening_hours_raw="Mo-Su 09:30-19:30",
+            ),
+            CandidatePlace(
+                place_id="db_2",
+                name="Galleria Borghese",
+                category="museum",
+                lat=41.9142,
+                lng=12.4923,
+                open_minute=540,
+                close_minute=1140,
+                hours_confidence="VERIFIED",
+                estimated_cost=Decimal("15.00"),
+            ),
+            CandidatePlace(
+                place_id="osm_3",
+                name="Villa Borghese",
+                category="park",
+                lat=41.9128,
+                lng=12.4852,
+                opening_hours_raw="Mo-Fr 07:00-21:00",
+            ),
+        ],
+    )
+
+    result = await recommender.discover_places(request, rotator=empty_rotator)
+    places = {p.place_id: p for p in result.places}
+
+    assert places["osm_1"].open_minute == 570
+    assert places["osm_1"].close_minute == 1170
+    assert places["osm_1"].hours_confidence == "SOURCE_PROVIDED"
+    assert places["osm_1"].opening_hours_raw == "Mo-Su 09:30-19:30"
+    assert places["osm_1"].estimated_cost == Decimal("20.00")
+
+    assert places["db_2"].open_minute == 540
+    assert places["db_2"].close_minute == 1140
+    assert places["db_2"].hours_confidence == "VERIFIED"
+    assert places["db_2"].estimated_cost == Decimal("15.00")
+
+    assert places["osm_3"].node_type == "ATTRACTION"
+    assert places["osm_3"].hours_confidence == "AI_ESTIMATED"
+    assert places["osm_3"].opening_hours_raw == "Mo-Fr 07:00-21:00"
+    assert places["osm_3"].estimated_cost == Decimal("0.00")
+    assert all(p.currency == "EUR" for p in result.places)
 
 
 @pytest.mark.anyio
 async def test_discovery_uses_llm_and_increments_rotator(monkeypatch):
     rotator = APIKeyRotator(keys=["dummy-key-1", "dummy-key-2"], max_requests_per_key=19)
-
-    fake_llm_items = [
-        {
-            "place_id": "c2",
-            "node_type": "MANDATORY_RESTAURANT",
-            "visit_duration_minutes": 60,
-            "open_minute": 660,
-            "close_minute": 1320,
-            "match_score": 0.94,
-            "reason": "Vegan secenekleri ve merkeze yakinligi ile uygun.",
-        }
-    ]
-
-    async def fake_post(self, url, *args, **kwargs):
-        assert kwargs["headers"]["x-goog-api-key"] == "dummy-key-1"
-        payload = {
-            "candidates": [
-                {
-                    "content": {
-                        "parts": [{"text": json.dumps(fake_llm_items)}]
-                    }
-                }
-            ]
-        }
-        return httpx.Response(
-            status_code=200,
-            json=payload,
-            request=httpx.Request("POST", url),
-        )
-
-    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    _fake_gemini(
+        monkeypatch,
+        [
+            {
+                "place_id": "c2",
+                "node_type": "MANDATORY_RESTAURANT",
+                "visit_duration_minutes": 60,
+                "open_minute": 660,
+                "close_minute": 1320,
+                "estimated_cost": 350,
+                "match_score": 0.94,
+                "reason": "Vegan secenekleri ve merkeze yakinligi ile uygun.",
+            }
+        ],
+    )
 
     request = DiscoveryRequest(
         city="Ankara",
         lat=39.9208,
         lng=32.8541,
+        currency="TRY",
         interests=["food"],
         dietary_preferences=["vegan"],
         candidate_places=[
@@ -106,9 +172,147 @@ async def test_discovery_uses_llm_and_increments_rotator(monkeypatch):
 
     assert result.strategy_used == "llm_curated"
     assert len(result.places) == 1
-    assert result.places[0].place_id == "c2"
-    assert result.places[0].node_type == "MANDATORY_RESTAURANT"
+    place = result.places[0]
+    assert place.place_id == "c2"
+    assert place.node_type == "MANDATORY_RESTAURANT"
+    assert place.open_minute == 660
+    assert place.close_minute == 1320
+    assert place.hours_confidence == "AI_ESTIMATED"
+    assert place.estimated_cost == Decimal("350.00")
+    assert place.currency == "TRY"
     assert rotator.get_status()["used_requests"] == 1
+
+
+@pytest.mark.anyio
+async def test_llm_cannot_override_source_hours_or_known_cost(monkeypatch):
+    rotator = APIKeyRotator(keys=["dummy-key-1"], max_requests_per_key=19)
+    _fake_gemini(
+        monkeypatch,
+        [
+            {
+                "place_id": "osm_10",
+                "node_type": "ATTRACTION",
+                "visit_duration_minutes": 90,
+                "open_minute": 480,
+                "close_minute": 1380,
+                "estimated_cost": 99,
+                "match_score": 0.9,
+                "reason": "Tarihi doku",
+            },
+            {
+                "place_id": "osm_11",
+                "node_type": "TIME_WINDOW_BREAK",
+                "visit_duration_minutes": 5000,
+                "open_minute": 900,
+                "close_minute": 600,
+                "estimated_cost": -5,
+                "match_score": 0.8,
+                "reason": "Gecersiz LLM degerleri",
+            },
+        ],
+    )
+
+    request = DiscoveryRequest(
+        city="Istanbul",
+        lat=41.0082,
+        lng=28.9784,
+        currency="TRY",
+        candidate_places=[
+            CandidatePlace(
+                place_id="osm_10",
+                name="Topkapi Sarayi",
+                category="museum",
+                lat=41.0115,
+                lng=28.9833,
+                opening_hours_raw="Mo-Su 09:00-18:00",
+                estimated_cost=Decimal("1500.00"),
+            ),
+            CandidatePlace(
+                place_id="osm_11",
+                name="Galata Kulesi",
+                category="attraction",
+                lat=41.0256,
+                lng=28.9744,
+            ),
+        ],
+    )
+
+    result = await recommender.discover_places(request, rotator=rotator)
+    places = {p.place_id: p for p in result.places}
+
+    assert result.strategy_used == "llm_curated"
+    assert places["osm_10"].open_minute == 540
+    assert places["osm_10"].close_minute == 1080
+    assert places["osm_10"].hours_confidence == "SOURCE_PROVIDED"
+    assert places["osm_10"].estimated_cost == Decimal("1500.00")
+    assert places["osm_10"].visit_duration_minutes == 90
+
+    assert places["osm_11"].node_type == "ATTRACTION"
+    assert places["osm_11"].open_minute == 540
+    assert places["osm_11"].close_minute == 1080
+    assert places["osm_11"].hours_confidence == "AI_ESTIMATED"
+    assert places["osm_11"].visit_duration_minutes == 480
+    assert places["osm_11"].estimated_cost == Decimal("400.00")
+
+
+@pytest.mark.anyio
+async def test_overpass_candidates_keep_opening_hours_and_free_fee(monkeypatch):
+    elements = [
+        {
+            "id": 1,
+            "lat": 41.0086,
+            "lon": 28.9802,
+            "tags": {
+                "name": "Ayasofya",
+                "tourism": "attraction",
+                "opening_hours": "Mo-Su 09:00-19:00",
+                "fee": "no",
+            },
+        },
+        {
+            "id": 2,
+            "lat": 41.0054,
+            "lon": 28.9768,
+            "tags": {
+                "name": "Sultanahmet Koftecisi",
+                "amenity": "restaurant",
+                "opening_hours": "Mo-Sa 11:00-22:00",
+            },
+        },
+        {"id": 3, "lat": 41.0, "lon": 28.9, "tags": {"tourism": "artwork"}},
+    ]
+
+    async def fake_post(self, url, *args, **kwargs):
+        return httpx.Response(
+            status_code=200,
+            json={"elements": elements},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    candidates = await recommender._fetch_overpass_candidates(41.0082, 28.9784, 2000)
+
+    assert [c.place_id for c in candidates] == ["osm_1", "osm_2"]
+    assert candidates[0].open_minute == 540
+    assert candidates[0].close_minute == 1140
+    assert candidates[0].hours_confidence == "SOURCE_PROVIDED"
+    assert candidates[0].estimated_cost == Decimal("0.00")
+    assert candidates[1].opening_hours_raw == "Mo-Sa 11:00-22:00"
+    assert candidates[1].open_minute is None
+    assert candidates[1].hours_confidence is None
+    assert candidates[1].estimated_cost is None
+
+
+def test_candidate_rejects_half_given_hours():
+    with pytest.raises(ValueError):
+        CandidatePlace(
+            place_id="x",
+            name="Yarim Saat",
+            lat=41.0,
+            lng=29.0,
+            open_minute=540,
+        )
 
 
 def test_discovery_endpoint_with_candidates():
@@ -116,6 +320,7 @@ def test_discovery_endpoint_with_candidates():
         "city": "Istanbul",
         "lat": 41.0082,
         "lng": 28.9784,
+        "currency": "USD",
         "interests": ["historic"],
         "candidate_places": [
             {
@@ -125,14 +330,32 @@ def test_discovery_endpoint_with_candidates():
                 "lat": 41.0115,
                 "lng": 28.9833,
                 "tags": ["historic", "palace"],
+                "opening_hours_raw": "Mo-Su 09:00-18:00",
             }
         ],
     }
 
-    response = client.post("/internal/v1/discovery/places", json=payload)
+    response = client.post("/internal/v1/optimize/places/discover", json=payload)
 
     assert response.status_code == 200
     data = response.json()
     assert data["city"] == "Istanbul"
     assert len(data["places"]) == 1
-    assert data["places"][0]["place_id"] == "ist_1"
+    place = data["places"][0]
+    assert place["place_id"] == "ist_1"
+    assert place["hours_confidence"] == "SOURCE_PROVIDED"
+    assert place["currency"] == "USD"
+    assert Decimal(str(place["estimated_cost"])) >= 0
+
+
+def test_discovery_endpoint_requires_supported_currency():
+    payload = {
+        "city": "Istanbul",
+        "lat": 41.0082,
+        "lng": 28.9784,
+        "currency": "GBP",
+    }
+
+    response = client.post("/internal/v1/optimize/places/discover", json=payload)
+
+    assert response.status_code == 422
