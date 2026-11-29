@@ -1,4 +1,3 @@
-
 package com.tripoqus.dto.internal;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -45,7 +44,8 @@ public record RoutePlanningResult(
     public enum ExclusionCode {
         OUTSIDE_OPENING_HOURS,
         INSUFFICIENT_TIME,
-        NO_FEASIBLE_ROUTE
+        NO_FEASIBLE_ROUTE,
+        BUDGET_LIMIT
     }
 
     public record Coordinate(

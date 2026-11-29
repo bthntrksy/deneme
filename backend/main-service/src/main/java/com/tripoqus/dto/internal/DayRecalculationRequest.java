@@ -1,6 +1,7 @@
 package com.tripoqus.dto.internal;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.tripoqus.entity.enums.HoursConfidence;
 import com.tripoqus.entity.enums.ItineraryStopNodeType;
 
@@ -16,8 +17,20 @@ public record DayRecalculationRequest(
         RoutePlanningRequest.Accommodation accommodation,
         @JsonProperty("meal_windows") List<RoutePlanningRequest.MealWindow> mealWindows,
         @JsonProperty("visited_stops") List<VisitedStop> visitedStops,
-        List<RoutePlanningRequest.PlaceNode> places
+        List<RoutePlanningRequest.PlaceNode> places,
+        @JsonProperty("max_budget_per_person")
+        @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal maxBudgetPerPerson
 ) {
+    public DayRecalculationRequest(int dayNumber, int dayStartMinute, int dayEndMinute,
+                                  Integer currentMinute, String transportMode,
+                                  RoutePlanningRequest.Accommodation accommodation,
+                                  List<RoutePlanningRequest.MealWindow> mealWindows,
+                                  List<VisitedStop> visitedStops,
+                                  List<RoutePlanningRequest.PlaceNode> places) {
+        this(dayNumber, dayStartMinute, dayEndMinute, currentMinute, transportMode,
+                accommodation, mealWindows, visitedStops, places, null);
+    }
+
     public record VisitedStop(
             @JsonProperty("place_id") String placeId,
             String name,

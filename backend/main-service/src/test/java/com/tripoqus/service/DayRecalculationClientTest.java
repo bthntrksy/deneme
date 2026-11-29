@@ -51,6 +51,21 @@ class DayRecalculationClientTest {
     }
 
     @Test
+    void shouldCountVisitedCostsAgainstDayBudget() {
+        request = new DayRecalculationRequest(request.dayNumber(), request.dayStartMinute(),
+                request.dayEndMinute(), request.currentMinute(), request.transportMode(),
+                request.accommodation(), request.mealWindows(), request.visitedStops(),
+                request.places(), new BigDecimal("149.99"));
+        server.expect(requestTo(ENDPOINT))
+                .andExpect(content().json("{\"max_budget_per_person\":149.99}"))
+                .andRespond(withSuccess(response(true), MediaType.APPLICATION_JSON));
+        var error = assertThrows(ResponseStatusException.class,
+                () -> client.recalculateDay(request));
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        server.verify();
+    }
+
+    @Test
     void shouldPreserveVisitedStopAndRecalculateOnlyDayTwo() {
         server.expect(requestTo(ENDPOINT))
                 .andExpect(method(HttpMethod.POST))

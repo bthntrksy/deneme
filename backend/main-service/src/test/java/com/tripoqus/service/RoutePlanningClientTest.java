@@ -1,4 +1,3 @@
-
 package com.tripoqus.service;
 
 import com.tripoqus.dto.internal.RoutePlanningRequest;
@@ -288,6 +287,35 @@ class RoutePlanningClientTest {
                 ));
 
         assertClientFailure(HttpStatus.BAD_GATEWAY);
+    }
+
+    @Test
+    void shouldAcceptRouteAtBudgetLimit() {
+        request = withBudget(new BigDecimal("100.00"));
+        server.expect(requestTo(ENDPOINT))
+                .andExpect(content().json("{\"max_budget_per_person\":100.00}"))
+                .andRespond(withSuccess(validResponse(), MediaType.APPLICATION_JSON));
+        assertEquals(1, client.planRoute(request).days().size());
+        server.verify();
+    }
+
+    @Test
+    void shouldRejectRouteAboveBudgetLimit() {
+        request = withBudget(new BigDecimal("99.99"));
+        respondWith(validResponse());
+        assertClientFailure(HttpStatus.BAD_GATEWAY);
+    }
+
+    @Test
+    void shouldRejectNegativeBudgetBeforeHttp() {
+        request = withBudget(new BigDecimal("-0.01"));
+        assertClientFailure(HttpStatus.BAD_REQUEST);
+    }
+
+    private RoutePlanningRequest withBudget(BigDecimal cap) {
+        return new RoutePlanningRequest(request.days(), request.dayStartMinute(),
+                request.dayEndMinute(), request.transportMode(), request.accommodation(),
+                request.places(), request.mealWindows(), cap);
     }
 
     private void respondWith(String body) {

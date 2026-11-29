@@ -144,6 +144,7 @@ public class OptimizationEngineClientImpl
         );
 
         validateRouteResult(request, result);
+        validateResultBudget(request.maxBudgetPerPerson(), result);
 
         return result;
     }
@@ -161,7 +162,7 @@ public class OptimizationEngineClientImpl
         RoutePlanningRequest common = new RoutePlanningRequest(
                 1, request.dayStartMinute(), request.dayEndMinute(),
                 request.transportMode(), request.accommodation(),
-                request.places(), request.mealWindows());
+                request.places(), request.mealWindows(), request.maxBudgetPerPerson());
         validateRouteRequest(common, true);
 
         List<DayRecalculationRequest.VisitedStop> visited =
@@ -179,6 +180,7 @@ public class OptimizationEngineClientImpl
         RoutePlanningResult result = postJson(routeRestClient,
                 RECALCULATE_DAY_PATH, request, RoutePlanningResult.class);
         validateRouteResult(common, result, request.dayNumber(), visited, earliest);
+        validateResultBudget(request.maxBudgetPerPerson(), result);
         return result;
     }
 
@@ -452,6 +454,14 @@ public class OptimizationEngineClientImpl
     }
 
     private void validateRouteRequest(RoutePlanningRequest request, boolean allowEmptyPlaces) {
+        if (request != null && request.maxBudgetPerPerson() != null) {
+            BigDecimal budget = request.maxBudgetPerPerson();
+            if (budget.signum() < 0 || budget.stripTrailingZeros().scale() > 2
+                    || budget.compareTo(new BigDecimal("9999999999.99")) > 0) {
+                throw invalidRouteRequest();
+            }
+        }
+
 
         if (request == null
                 || request.days() < 1
@@ -844,6 +854,20 @@ public class OptimizationEngineClientImpl
                 HttpStatus.BAD_GATEWAY,
                 "Invalid optimization engine response"
         );
+    }
+
+    /** Defense in depth: Python must never publish a plan over its estimated cap. */
+    private void validateResultBudget(BigDecimal cap, RoutePlanningResult result) {
+        if (cap == null) {
+            return;
+        }
+        BigDecimal total = result.days().stream()
+                .flatMap(day -> day.stops().stream())
+                .map(RoutePlanningResult.ScheduledStop::estimatedCost)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (total.compareTo(cap) > 0) {
+            throw invalidResponse();
+        }
     }
 
     private ResponseStatusException invalidRouteRequest() {
