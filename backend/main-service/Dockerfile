@@ -6,19 +6,16 @@ FROM maven:3.9-eclipse-temurin-17 AS build
 
 WORKDIR /app
 
-# Maven Wrapper ve bağımlılıklar
-COPY .mvn .mvn
-COPY mvnw pom.xml ./
+# Maven dependencies
+COPY pom.xml ./
 
-RUN sed -i 's/\r$//' mvnw && chmod +x mvnw
+RUN mvn -B dependency:go-offline
 
-RUN ./mvnw -B dependency:go-offline
-
-# Kaynak kodlar
+# Source files
 COPY src ./src
 
-# JAR oluştur
-RUN ./mvnw -B clean package -DskipTests
+# Build JAR
+RUN mvn -B clean package -DskipTests
 
 # ==============================
 # Stage 2: Runtime

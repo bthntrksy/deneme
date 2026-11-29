@@ -1,3 +1,4 @@
+
 package com.tripoqus.config;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -20,6 +21,36 @@ public class OptimizationEngineConfig {
             Duration connectTimeout,
 
             @Value("${optimization.read-timeout}")
+            Duration readTimeout) {
+
+        return buildClient(
+                baseUrl,
+                connectTimeout,
+                readTimeout
+        );
+    }
+
+    @Bean
+    public RestClient discoveryRestClient(
+            @Value("${optimization.base-url}")
+            String baseUrl,
+
+            @Value("${optimization.connect-timeout}")
+            Duration connectTimeout,
+
+            @Value("${optimization.discovery-read-timeout}")
+            Duration readTimeout) {
+
+        return buildClient(
+                baseUrl,
+                connectTimeout,
+                readTimeout
+        );
+    }
+
+    private RestClient buildClient(
+            String baseUrl,
+            Duration connectTimeout,
             Duration readTimeout) {
 
         SimpleClientHttpRequestFactory requestFactory =

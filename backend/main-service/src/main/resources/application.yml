@@ -48,6 +48,7 @@ optimization:
   base-url: ${OPTIMIZATION_ENGINE_URL}
   connect-timeout: 3s
   read-timeout: 15s
+  discovery-read-timeout: 90s
 
 # Actuator
 management:
