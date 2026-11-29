@@ -62,7 +62,7 @@ public record CreateGroupRequest(
     Currency baseCurrency,
 
     @Min(value = 2, message = "Max members must be at least 2")
-    @Max(value = 50, message = "Max members must be at most 50")
+    @Max(value = 15, message = "Max members must be at most 15")
     Integer maxMembers
 ) {
 }

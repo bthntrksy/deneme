@@ -46,6 +46,8 @@ server:
 # Optimization Engine
 optimization:
   base-url: ${OPTIMIZATION_ENGINE_URL}
+  connect-timeout: 3s
+  read-timeout: 15s
 
 # Actuator
 management:

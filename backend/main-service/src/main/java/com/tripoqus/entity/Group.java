@@ -68,7 +68,7 @@ public class Group {
     @Column(name = "base_currency", nullable = false, columnDefinition = "VARCHAR(10) DEFAULT 'TRY'")
     private Currency baseCurrency = Currency.TRY;
 
-    @Column(name = "max_members", nullable = false, columnDefinition = "INT DEFAULT 15 CHECK (max_members >= 2 AND max_members <= 50)")
+    @Column(name = "max_members", nullable = false, columnDefinition = "INT DEFAULT 15 CHECK (max_members >= 2 AND max_members <= 15)")
     private Integer maxMembers = 15;
 
     @Column(name = "current_route_version", nullable = false, columnDefinition = "INT DEFAULT 0")

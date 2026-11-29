@@ -39,7 +39,7 @@ public class GroupServiceImpl implements GroupService {
     private static final LocalTime DEFAULT_DAILY_END_TIME = LocalTime.of(21, 0, 0);
     private static final int DEFAULT_MAX_MEMBERS = 15;
     private static final int MIN_MEMBERS = 2;
-    private static final int MAX_MEMBERS = 50;
+    private static final int MAX_MEMBERS = 15;
 
     private final GeometryFactory geometryFactory = new GeometryFactory(new PrecisionModel(), SRID_WGS84);
 
@@ -49,11 +49,10 @@ public class GroupServiceImpl implements GroupService {
     private final GroupAccessService groupAccessService;
 
     public GroupServiceImpl(
-        GroupRepository groupRepository,
-        GroupMemberRepository groupMemberRepository,
-        UserRepository userRepository,
-        GroupAccessService groupAccessService
-    ) {
+            GroupRepository groupRepository,
+            GroupMemberRepository groupMemberRepository,
+            UserRepository userRepository,
+            GroupAccessService groupAccessService) {
         this.groupRepository = groupRepository;
         this.groupMemberRepository = groupMemberRepository;
         this.userRepository = userRepository;
@@ -66,17 +65,17 @@ public class GroupServiceImpl implements GroupService {
         validateCreateGroupRequest(actorUserId, request);
 
         User creator = userRepository.findActiveById(actorUserId, UserStatus.ACTIVE)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Active user not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Active user not found"));
 
         LocalTime dailyStartTime = request.dailyStartTime() != null
-            ? request.dailyStartTime()
-            : DEFAULT_DAILY_START_TIME;
+                ? request.dailyStartTime()
+                : DEFAULT_DAILY_START_TIME;
         LocalTime dailyEndTime = request.dailyEndTime() != null
-            ? request.dailyEndTime()
-            : DEFAULT_DAILY_END_TIME;
+                ? request.dailyEndTime()
+                : DEFAULT_DAILY_END_TIME;
         int maxMembers = request.maxMembers() != null
-            ? request.maxMembers()
-            : DEFAULT_MAX_MEMBERS;
+                ? request.maxMembers()
+                : DEFAULT_MAX_MEMBERS;
 
         Group group = new Group();
         group.setName(request.name().trim());
@@ -87,8 +86,7 @@ public class GroupServiceImpl implements GroupService {
 
         if (request.accommodationLatitude() != null && request.accommodationLongitude() != null) {
             group.setAccommodationLocation(
-                createPoint(request.accommodationLongitude(), request.accommodationLatitude())
-            );
+                    createPoint(request.accommodationLongitude(), request.accommodationLatitude()));
         } else {
             group.setAccommodationLocation(null);
         }
@@ -126,27 +124,26 @@ public class GroupServiceImpl implements GroupService {
         }
 
         List<GroupMember> userMemberships = groupMemberRepository.findAllByUserIdAndStatusWithGroup(
-            actorUserId,
-            GroupMemberStatus.ACTIVE
-        );
+                actorUserId,
+                GroupMemberStatus.ACTIVE);
 
         if (userMemberships.isEmpty()) {
             return List.of();
         }
 
         List<UUID> groupIds = userMemberships.stream()
-            .map(membership -> membership.getGroup().getId())
-            .toList();
+                .map(membership -> membership.getGroup().getId())
+                .toList();
 
         Map<UUID, List<GroupMember>> activeMembersByGroupId = groupMemberRepository
-            .findAllByGroupIdInAndStatusWithUser(groupIds, GroupMemberStatus.ACTIVE)
-            .stream()
-            .collect(Collectors.groupingBy(member -> member.getGroup().getId()));
+                .findAllByGroupIdInAndStatusWithUser(groupIds, GroupMemberStatus.ACTIVE)
+                .stream()
+                .collect(Collectors.groupingBy(member -> member.getGroup().getId()));
 
         return userMemberships.stream()
-            .map(GroupMember::getGroup)
-            .map(group -> toGroupResponse(group, activeMembersByGroupId.getOrDefault(group.getId(), List.of())))
-            .toList();
+                .map(GroupMember::getGroup)
+                .map(group -> toGroupResponse(group, activeMembersByGroupId.getOrDefault(group.getId(), List.of())))
+                .toList();
     }
 
     @Override
@@ -155,12 +152,11 @@ public class GroupServiceImpl implements GroupService {
         groupAccessService.requireActiveMember(groupId, actorUserId);
 
         Group group = groupRepository.findActiveById(groupId)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
 
         List<GroupMember> activeMembers = groupMemberRepository.findAllByGroupIdAndStatusWithUser(
-            groupId,
-            GroupMemberStatus.ACTIVE
-        );
+                groupId,
+                GroupMemberStatus.ACTIVE);
 
         return toGroupResponse(group, activeMembers);
     }
@@ -176,7 +172,7 @@ public class GroupServiceImpl implements GroupService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Group name is invalid");
         }
         if (request.destinationName() == null || request.destinationName().isBlank()
-            || request.destinationName().trim().length() > 255) {
+                || request.destinationName().trim().length() > 255) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Destination name is invalid");
         }
         if (request.accommodationName() != null && request.accommodationName().trim().length() > 255) {
@@ -189,9 +185,8 @@ public class GroupServiceImpl implements GroupService {
         boolean hasAccLon = request.accommodationLongitude() != null;
         if (hasAccLat != hasAccLon) {
             throw new ResponseStatusException(
-                HttpStatus.BAD_REQUEST,
-                "Accommodation latitude and longitude must be provided together"
-            );
+                    HttpStatus.BAD_REQUEST,
+                    "Accommodation latitude and longitude must be provided together");
         }
         if (hasAccLat) {
             validateCoordinatePair(request.accommodationLatitude(), request.accommodationLongitude(), "Accommodation");
@@ -205,11 +200,11 @@ public class GroupServiceImpl implements GroupService {
         }
 
         LocalTime dailyStartTime = request.dailyStartTime() != null
-            ? request.dailyStartTime()
-            : DEFAULT_DAILY_START_TIME;
+                ? request.dailyStartTime()
+                : DEFAULT_DAILY_START_TIME;
         LocalTime dailyEndTime = request.dailyEndTime() != null
-            ? request.dailyEndTime()
-            : DEFAULT_DAILY_END_TIME;
+                ? request.dailyEndTime()
+                : DEFAULT_DAILY_END_TIME;
         if (!dailyEndTime.isAfter(dailyStartTime)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Daily end time must be after daily start time");
         }
@@ -229,9 +224,8 @@ public class GroupServiceImpl implements GroupService {
         int maxMembers = request.maxMembers() != null ? request.maxMembers() : DEFAULT_MAX_MEMBERS;
         if (maxMembers < MIN_MEMBERS || maxMembers > MAX_MEMBERS) {
             throw new ResponseStatusException(
-                HttpStatus.BAD_REQUEST,
-                "Max members must be between " + MIN_MEMBERS + " and " + MAX_MEMBERS
-            );
+                    HttpStatus.BAD_REQUEST,
+                    "Max members must be between " + MIN_MEMBERS + " and " + MAX_MEMBERS);
         }
     }
 
@@ -243,7 +237,8 @@ public class GroupServiceImpl implements GroupService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + " latitude must be between -90 and 90");
         }
         if (longitude < -180.0 || longitude > 180.0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + " longitude must be between -180 and 180");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    label + " longitude must be between -180 and 180");
         }
     }
 
@@ -262,48 +257,46 @@ public class GroupServiceImpl implements GroupService {
     private GroupResponse toGroupResponse(Group group, List<GroupMember> members) {
         Point destinationCenter = group.getDestinationCenter();
         Point effectiveAccommodation = group.getAccommodationLocation() != null
-            ? group.getAccommodationLocation()
-            : destinationCenter;
+                ? group.getAccommodationLocation()
+                : destinationCenter;
 
         List<GroupMemberResponse> memberResponses = members.stream()
-            .map(this::toGroupMemberResponse)
-            .toList();
+                .map(this::toGroupMemberResponse)
+                .toList();
 
         return new GroupResponse(
-            group.getId(),
-            group.getName(),
-            group.getDescription(),
-            group.getDestinationName(),
-            destinationCenter != null ? destinationCenter.getY() : null,
-            destinationCenter != null ? destinationCenter.getX() : null,
-            group.getAccommodationName(),
-            effectiveAccommodation != null ? effectiveAccommodation.getY() : null,
-            effectiveAccommodation != null ? effectiveAccommodation.getX() : null,
-            group.getStartDate(),
-            group.getEndDate(),
-            group.getDailyStartTime(),
-            group.getDailyEndTime(),
-            group.getTimezone(),
-            group.getBaseCurrency(),
-            group.getMaxMembers(),
-            group.getCurrentRouteVersion(),
-            group.getStatus(),
-            group.getCreatedBy() != null ? group.getCreatedBy().getId() : null,
-            group.getCreatedAt(),
-            memberResponses
-        );
+                group.getId(),
+                group.getName(),
+                group.getDescription(),
+                group.getDestinationName(),
+                destinationCenter != null ? destinationCenter.getY() : null,
+                destinationCenter != null ? destinationCenter.getX() : null,
+                group.getAccommodationName(),
+                effectiveAccommodation != null ? effectiveAccommodation.getY() : null,
+                effectiveAccommodation != null ? effectiveAccommodation.getX() : null,
+                group.getStartDate(),
+                group.getEndDate(),
+                group.getDailyStartTime(),
+                group.getDailyEndTime(),
+                group.getTimezone(),
+                group.getBaseCurrency(),
+                group.getMaxMembers(),
+                group.getCurrentRouteVersion(),
+                group.getStatus(),
+                group.getCreatedBy() != null ? group.getCreatedBy().getId() : null,
+                group.getCreatedAt(),
+                memberResponses);
     }
 
     private GroupMemberResponse toGroupMemberResponse(GroupMember member) {
         User user = member.getUser();
         return new GroupMemberResponse(
-            member.getId(),
-            user.getId(),
-            user.getFullName(),
-            user.getAvatarUrl(),
-            member.getRole(),
-            member.getStatus(),
-            member.getJoinedAt()
-        );
+                member.getId(),
+                user.getId(),
+                user.getFullName(),
+                user.getAvatarUrl(),
+                member.getRole(),
+                member.getStatus(),
+                member.getJoinedAt());
     }
 }

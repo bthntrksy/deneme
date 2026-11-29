@@ -426,6 +426,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
                 user.getId(),
                 user.getEmail(),
                 user.getFullName(),
+                user.getPhoneNumber(),
                 user.getAvatarUrl());
     }
 

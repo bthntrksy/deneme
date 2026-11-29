@@ -41,389 +41,565 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(
-        webEnvironment = SpringBootTest.WebEnvironment.MOCK
-)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @Import(AuthenticationHttpIntegrationTest.ProbeController.class)
 class AuthenticationHttpIntegrationTest {
 
-    private static final String AUTH_URL =
-            "/api/v1/auth";
+        private static final String AUTH_URL = "/api/v1/auth";
 
-    private static final String PROBE_URL =
-            "/api/v1/auth-http-test/me";
+        private static final String PROBE_URL = "/api/v1/auth-http-test/me";
 
-    private static final String PASSWORD =
-            "correct-horse-battery-staple";
+        private static final String PASSWORD = "correct-horse-battery-staple";
 
-    @Autowired
-    private WebApplicationContext context;
+        @Autowired
+        private WebApplicationContext context;
 
-    @Autowired
-    private JsonMapper jsonMapper;
+        @Autowired
+        private JsonMapper jsonMapper;
 
-    @Autowired
-    private UserRepository userRepository;
+        @Autowired
+        private UserRepository userRepository;
 
-    @Autowired
-    private JwtService jwtService;
+        @Autowired
+        private JwtService jwtService;
 
-    @Autowired
-    private StringRedisTemplate redisTemplate;
+        @Autowired
+        private StringRedisTemplate redisTemplate;
 
-    private MockMvc mockMvc;
+        private MockMvc mockMvc;
 
-    private String email;
+        private String email;
 
-    private final Set<UUID> sessionIds =
-            new HashSet<>();
+        private final Set<UUID> sessionIds = new HashSet<>();
 
-    @BeforeEach
-    void setUp() {
+        @BeforeEach
+        void setUp() {
 
-        mockMvc = MockMvcBuilders
-                .webAppContextSetup(context)
-                .apply(springSecurity())
-                .build();
+                mockMvc = MockMvcBuilders
+                                .webAppContextSetup(context)
+                                .apply(springSecurity())
+                                .build();
 
-        email = "auth-http-" + UUID.randomUUID()
-                + "@example.com";
-    }
-
-    @AfterEach
-    void cleanUp() {
-
-        for (UUID sessionId : sessionIds) {
-
-            redisTemplate.delete(
-                    "auth:revoked:sid:" + sessionId
-            );
+                email = "auth-http-" + UUID.randomUUID()
+                                + "@example.com";
         }
 
-        userRepository.findByEmail(email)
-                .ifPresent(userRepository::delete);
-    }
+        @AfterEach
+        void cleanUp() {
 
-    // =============================================
-    // COMPLETE AUTHENTICATION FLOW
-    // =============================================
+                for (UUID sessionId : sessionIds) {
 
-    @Test
-    void shouldCompleteAuthenticationLifecycle()
-            throws Exception {
+                        redisTemplate.delete(
+                                        "auth:revoked:sid:" + sessionId);
+                }
 
-        register()
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.email").value(email))
-                .andExpect(jsonPath("$.id").exists())
-                .andExpect(jsonPath("$.password").doesNotExist())
-                .andExpect(jsonPath("$.passwordHash").doesNotExist());
+                userRepository.findByEmail(email)
+                                .ifPresent(userRepository::delete);
+        }
 
-        JsonNode initial = login();
+        // =============================================
+        // COMPLETE AUTHENTICATION FLOW
+        // =============================================
 
-        String accessToken =
-                initial.get("accessToken").asText();
+        @Test
+        void shouldCompleteAuthenticationLifecycle()
+                        throws Exception {
 
-        String refreshToken =
-                initial.get("refreshToken").asText();
+                register()
+                                .andExpect(status().isCreated())
+                                .andExpect(jsonPath("$.email").value(email))
+                                .andExpect(jsonPath("$.id").exists())
+                                .andExpect(jsonPath("$.password").doesNotExist())
+                                .andExpect(jsonPath("$.passwordHash").doesNotExist());
 
-        // Protected endpoint must accept the access token
-        mockMvc.perform(get(PROBE_URL)
-                        .header(
-                                HttpHeaders.AUTHORIZATION,
-                                bearer(accessToken)
-                        ))
-                .andExpect(status().isOk());
+                JsonNode initial = login();
 
-        // Rotate refresh token
-        JsonNode refreshed = readResponse(
-                refresh(refreshToken)
-                        .andExpect(status().isOk())
-                        .andExpect(header().string(
-                                HttpHeaders.CACHE_CONTROL,
-                                "no-store"
-                        ))
-        );
+                String accessToken = initial.get("accessToken").asText();
 
-        String newAccessToken =
-                refreshed.get("accessToken").asText();
+                String refreshToken = initial.get("refreshToken").asText();
 
-        String newRefreshToken =
-                refreshed.get("refreshToken").asText();
+                // Protected endpoint must accept the access token
+                mockMvc.perform(get(PROBE_URL)
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(accessToken)))
+                                .andExpect(status().isOk());
 
-        assertNotEquals(accessToken, newAccessToken);
-        assertNotEquals(refreshToken, newRefreshToken);
+                // Rotate refresh token
+                JsonNode refreshed = readResponse(
+                                refresh(refreshToken)
+                                                .andExpect(status().isOk())
+                                                .andExpect(header().string(
+                                                                HttpHeaders.CACHE_CONTROL,
+                                                                "no-store")));
 
-        mockMvc.perform(get(PROBE_URL)
-                        .header(
-                                HttpHeaders.AUTHORIZATION,
-                                bearer(newAccessToken)
-                        ))
-                .andExpect(status().isOk());
+                String newAccessToken = refreshed.get("accessToken").asText();
 
-        // Logout
-        mockMvc.perform(post(AUTH_URL + "/logout")
-                        .header(
-                                HttpHeaders.AUTHORIZATION,
-                                bearer(newAccessToken)
-                        )
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of(
-                                "refreshToken", newRefreshToken
-                        ))))
-                .andExpect(status().isNoContent())
-                .andExpect(content().string(""));
+                String newRefreshToken = refreshed.get("refreshToken").asText();
 
-        // Both access tokens must be rejected
-        mockMvc.perform(get(PROBE_URL)
-                        .header(
-                                HttpHeaders.AUTHORIZATION,
-                                bearer(accessToken)
-                        ))
-                .andExpect(status().isUnauthorized());
+                assertNotEquals(accessToken, newAccessToken);
+                assertNotEquals(refreshToken, newRefreshToken);
 
-        mockMvc.perform(get(PROBE_URL)
-                        .header(
-                                HttpHeaders.AUTHORIZATION,
-                                bearer(newAccessToken)
-                        ))
-                .andExpect(status().isUnauthorized());
+                mockMvc.perform(get(PROBE_URL)
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(newAccessToken)))
+                                .andExpect(status().isOk());
 
-        // Refresh must also be rejected
-        refresh(newRefreshToken)
-                .andExpect(status().isUnauthorized());
-    }
-
-    // =============================================
-    // DUPLICATE EMAIL
-    // =============================================
-
-    @Test
-    void shouldRejectDuplicateRegistration()
-            throws Exception {
-
-        register()
-                .andExpect(status().isCreated());
-
-        register()
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.status").value(409))
-                .andExpect(jsonPath("$.detail")
-                        .value("Email already exists"));
-    }
-
-    // =============================================
-    // REQUEST VALIDATION
-    // =============================================
-
-    @Test
-    void shouldRejectInvalidRegisterRequest()
-            throws Exception {
-
-        mockMvc.perform(post(AUTH_URL + "/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of(
-                                "fullName", "",
-                                "email", "invalid-email",
-                                "password", "short"
-                        ))))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.status").value(400))
-                .andExpect(jsonPath("$.errors").isArray())
-                .andExpect(jsonPath("$.timestamp").exists());
-    }
-
-    // =============================================
-    // INCORRECT PASSWORD
-    // =============================================
-
-    @Test
-    void shouldRejectIncorrectPassword()
-            throws Exception {
-
-        register()
-                .andExpect(status().isCreated());
-
-        mockMvc.perform(post(AUTH_URL + "/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of(
-                                "email", email,
-                                "password", "incorrect-password"
-                        ))))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.detail")
-                        .value("Invalid email or password"));
-    }
-
-    // =============================================
-    // REFRESH TOKEN REUSE
-    // =============================================
-
-    @Test
-    void shouldRejectAccessAfterRefreshTokenReuse()
-            throws Exception {
-
-        register()
-                .andExpect(status().isCreated());
-
-        JsonNode initial = login();
-
-        String oldRefreshToken =
-                initial.get("refreshToken").asText();
-
-        JsonNode refreshed = readResponse(
-                refresh(oldRefreshToken)
-                        .andExpect(status().isOk())
-        );
-
-        String newAccessToken =
-                refreshed.get("accessToken").asText();
-
-        String newRefreshToken =
-                refreshed.get("refreshToken").asText();
-
-        // Reuse a previously rotated refresh token
-        refresh(oldRefreshToken)
-                .andExpect(status().isUnauthorized());
-
-        // The entire session must be revoked
-        mockMvc.perform(get(PROBE_URL)
-                        .header(
-                                HttpHeaders.AUTHORIZATION,
-                                bearer(newAccessToken)
-                        ))
-                .andExpect(status().isUnauthorized());
-
-        refresh(newRefreshToken)
-                .andExpect(status().isUnauthorized());
-
-        // Remove the Redis entry and verify database protection
-        UUID familyId = UUID.fromString(
-                jwtService.decodeAccessToken(newAccessToken)
-                        .getClaimAsString("sid")
-        );
-
-        redisTemplate.delete(
-                "auth:revoked:sid:" + familyId
-        );
-
-        mockMvc.perform(get(PROBE_URL)
-                        .header(
-                                HttpHeaders.AUTHORIZATION,
-                                bearer(newAccessToken)
-                        ))
-                .andExpect(status().isUnauthorized());
-    }
-
-    // =============================================
-    // UNAUTHENTICATED LOGOUT
-    // =============================================
-
-    @Test
-    void shouldRejectLogoutWithoutAccessToken()
-            throws Exception {
-
-        mockMvc.perform(post(AUTH_URL + "/logout")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of(
-                                "refreshToken", "example-token"
-                        ))))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.status").value(401));
-    }
-
-    // =============================================
-    // HELPERS
-    // =============================================
-
-    private ResultActions register() throws Exception {
-
-        return mockMvc.perform(post(AUTH_URL + "/register")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(json(Map.of(
-                        "fullName", "HTTP Test User",
-                        "email", email,
-                        "password", PASSWORD
-                ))));
-    }
-
-    private JsonNode login() throws Exception {
-
-        JsonNode response = readResponse(
-                mockMvc.perform(post(AUTH_URL + "/login")
-                                .contentType(
-                                        MediaType.APPLICATION_JSON
-                                )
+                // Logout
+                mockMvc.perform(post(AUTH_URL + "/logout")
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(newAccessToken))
+                                .contentType(MediaType.APPLICATION_JSON)
                                 .content(json(Map.of(
-                                        "email", email,
-                                        "password", PASSWORD
-                                ))))
-                        .andExpect(status().isOk())
-                        .andExpect(jsonPath("$.accessToken").exists())
-                        .andExpect(jsonPath("$.refreshToken").exists())
-                        .andExpect(jsonPath("$.tokenType").value("Bearer"))
-                        .andExpect(jsonPath("$.expiresIn").value(900))
-                        .andExpect(jsonPath("$.refreshExpiresIn")
-                                .value(604800))
-                        .andExpect(header().string(
-                                HttpHeaders.CACHE_CONTROL,
-                                "no-store"
-                        ))
-        );
+                                                "refreshToken", newRefreshToken))))
+                                .andExpect(status().isNoContent())
+                                .andExpect(content().string(""));
 
-        UUID familyId = UUID.fromString(
-                jwtService.decodeAccessToken(
-                        response.get("accessToken").asText()
-                ).getClaimAsString("sid")
-        );
+                // Both access tokens must be rejected
+                mockMvc.perform(get(PROBE_URL)
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(accessToken)))
+                                .andExpect(status().isUnauthorized());
 
-        sessionIds.add(familyId);
+                mockMvc.perform(get(PROBE_URL)
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(newAccessToken)))
+                                .andExpect(status().isUnauthorized());
 
-        return response;
-    }
-
-    private ResultActions refresh(String refreshToken)
-            throws Exception {
-
-        return mockMvc.perform(post(AUTH_URL + "/refresh")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(json(Map.of(
-                        "refreshToken", refreshToken
-                ))));
-    }
-
-    private JsonNode readResponse(ResultActions result)
-            throws Exception {
-
-        return jsonMapper.readTree(
-                result.andReturn()
-                        .getResponse()
-                        .getContentAsString()
-        );
-    }
-
-    private String json(Object value) {
-
-        return jsonMapper.writeValueAsString(value);
-    }
-
-    private String bearer(String token) {
-
-        return "Bearer " + token;
-    }
-
-    @TestComponent
-    @RestController
-    static class ProbeController {
-
-        @GetMapping(PROBE_URL)
-        public Map<String, String> me(
-                @AuthenticationPrincipal Jwt jwt) {
-
-            return Map.of(
-                    "userId",
-                    jwt.getSubject()
-            );
+                // Refresh must also be rejected
+                refresh(newRefreshToken)
+                                .andExpect(status().isUnauthorized());
         }
-    }
+
+        // =============================================
+        // DUPLICATE EMAIL
+        // =============================================
+
+        @Test
+        void shouldRejectDuplicateRegistration()
+                        throws Exception {
+
+                register()
+                                .andExpect(status().isCreated());
+
+                register()
+                                .andExpect(status().isConflict())
+                                .andExpect(jsonPath("$.status").value(409))
+                                .andExpect(jsonPath("$.detail")
+                                                .value("Email already exists"));
+        }
+
+        // =============================================
+        // REQUEST VALIDATION
+        // =============================================
+
+        @Test
+        void shouldRejectInvalidRegisterRequest()
+                        throws Exception {
+
+                mockMvc.perform(post(AUTH_URL + "/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json(Map.of(
+                                                "fullName", "",
+                                                "email", "invalid-email",
+                                                "password", "short"))))
+                                .andExpect(status().isBadRequest())
+                                .andExpect(jsonPath("$.status").value(400))
+                                .andExpect(jsonPath("$.errors").isArray())
+                                .andExpect(jsonPath("$.timestamp").exists());
+        }
+
+        // =============================================
+        // INCORRECT PASSWORD
+        // =============================================
+
+        @Test
+        void shouldRejectIncorrectPassword()
+                        throws Exception {
+
+                register()
+                                .andExpect(status().isCreated());
+
+                mockMvc.perform(post(AUTH_URL + "/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json(Map.of(
+                                                "email", email,
+                                                "password", "incorrect-password"))))
+                                .andExpect(status().isUnauthorized())
+                                .andExpect(jsonPath("$.detail")
+                                                .value("Invalid email or password"));
+        }
+
+        // =============================================
+        // REFRESH TOKEN REUSE
+        // =============================================
+
+        @Test
+        void shouldRejectAccessAfterRefreshTokenReuse()
+                        throws Exception {
+
+                register()
+                                .andExpect(status().isCreated());
+
+                JsonNode initial = login();
+
+                String oldRefreshToken = initial.get("refreshToken").asText();
+
+                JsonNode refreshed = readResponse(
+                                refresh(oldRefreshToken)
+                                                .andExpect(status().isOk()));
+
+                String newAccessToken = refreshed.get("accessToken").asText();
+
+                String newRefreshToken = refreshed.get("refreshToken").asText();
+
+                // Reuse a previously rotated refresh token
+                refresh(oldRefreshToken)
+                                .andExpect(status().isUnauthorized());
+
+                // The entire session must be revoked
+                mockMvc.perform(get(PROBE_URL)
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(newAccessToken)))
+                                .andExpect(status().isUnauthorized());
+
+                refresh(newRefreshToken)
+                                .andExpect(status().isUnauthorized());
+
+                // Remove the Redis entry and verify database protection
+                UUID familyId = UUID.fromString(
+                                jwtService.decodeAccessToken(newAccessToken)
+                                                .getClaimAsString("sid"));
+
+                redisTemplate.delete(
+                                "auth:revoked:sid:" + familyId);
+
+                mockMvc.perform(get(PROBE_URL)
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(newAccessToken)))
+                                .andExpect(status().isUnauthorized());
+        }
+
+        // =============================================
+        // UNAUTHENTICATED LOGOUT
+        // =============================================
+
+        @Test
+        void shouldRejectLogoutWithoutAccessToken()
+                        throws Exception {
+
+                mockMvc.perform(post(AUTH_URL + "/logout")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json(Map.of(
+                                                "refreshToken", "example-token"))))
+                                .andExpect(status().isUnauthorized())
+                                .andExpect(jsonPath("$.status").value(401));
+        }
+
+        // =============================================
+        // VIEW PROFILE
+        // =============================================
+
+        @Test
+        void shouldGetCurrentUserProfile() throws Exception {
+
+                register()
+                                .andExpect(status().isCreated());
+
+                JsonNode session = login();
+
+                String accessToken = session.get("accessToken").asText();
+
+                mockMvc.perform(get("/api/v1/users/me")
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(accessToken)))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.id").value(
+                                                jwtService.decodeAccessToken(accessToken)
+                                                                .getSubject()))
+                                .andExpect(jsonPath("$.email").value(email))
+                                .andExpect(jsonPath("$.fullName")
+                                                .value("HTTP Test User"))
+                                .andExpect(jsonPath("$.passwordHash")
+                                                .doesNotExist())
+                                .andExpect(jsonPath("$.expoPushToken")
+                                                .doesNotExist());
+        }
+
+        // =============================================
+        // UPDATE PROFILE
+        // =============================================
+
+        @Test
+        void shouldUpdateCurrentUserProfile() throws Exception {
+
+                register()
+                                .andExpect(status().isCreated());
+
+                JsonNode session = login();
+
+                String accessToken = session.get("accessToken").asText();
+
+                mockMvc.perform(put("/api/v1/users/me")
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(accessToken))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json(Map.of(
+                                                "fullName", "Updated Test User",
+                                                "phoneNumber", "+905551234567",
+                                                "avatarUrl",
+                                                "https://example.com/avatar.png"))))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.email").value(email))
+                                .andExpect(jsonPath("$.fullName")
+                                                .value("Updated Test User"))
+                                .andExpect(jsonPath("$.phoneNumber")
+                                                .value("+905551234567"))
+                                .andExpect(jsonPath("$.avatarUrl")
+                                                .value("https://example.com/avatar.png"));
+
+                // Verify that changes were committed
+
+                mockMvc.perform(get("/api/v1/users/me")
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(accessToken)))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.fullName")
+                                                .value("Updated Test User"))
+                                .andExpect(jsonPath("$.phoneNumber")
+                                                .value("+905551234567"));
+
+                var savedUser = userRepository
+                                .findByEmail(email)
+                                .orElseThrow();
+
+                assertEquals(
+                                "Updated Test User",
+                                savedUser.getFullName());
+
+                assertEquals(
+                                "https://example.com/avatar.png",
+                                savedUser.getAvatarUrl());
+        }
+
+        // =============================================
+        // REJECTION OF INVALID PROFILE DETAILS
+        // =============================================
+
+        @Test
+        void shouldRejectInvalidProfileUpdate() throws Exception {
+
+                register()
+                                .andExpect(status().isCreated());
+
+                JsonNode session = login();
+
+                mockMvc.perform(put("/api/v1/users/me")
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(
+                                                                session.get("accessToken")
+                                                                                .asText()))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json(Map.of(
+                                                "fullName", "",
+                                                "phoneNumber", "1".repeat(31)))))
+                                .andExpect(status().isBadRequest())
+                                .andExpect(jsonPath("$.errors").isArray());
+
+                var user = userRepository
+                                .findByEmail(email)
+                                .orElseThrow();
+
+                assertEquals("HTTP Test User", user.getFullName());
+        }
+
+        // =============================================
+        // INVALID AVATAR URL
+        // =============================================
+
+        @Test
+        void shouldRejectInvalidAvatarUrl() throws Exception {
+
+                register()
+                                .andExpect(status().isCreated());
+
+                JsonNode session = login();
+
+                mockMvc.perform(put("/api/v1/users/me")
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                bearer(
+                                                                session.get("accessToken")
+                                                                                .asText()))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json(Map.of(
+                                                "fullName", "Test User",
+                                                "avatarUrl", "file:///etc/passwd"))))
+                                .andExpect(status().isBadRequest())
+                                .andExpect(jsonPath("$.detail")
+                                                .value(
+                                                                "Avatar URL must be a valid HTTPS URL"));
+        }
+
+        // =============================================
+        // CLEARING OPTIONEL PROFILE FIELDS
+        // =============================================
+
+        @Test
+        void shouldClearOptionalProfileFields() throws Exception {
+
+                register()
+                                .andExpect(status().isCreated());
+
+                JsonNode session = login();
+
+                String authorization = bearer(
+                                session.get("accessToken").asText());
+
+                mockMvc.perform(put("/api/v1/users/me")
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                authorization)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json(Map.of(
+                                                "fullName", "Test User",
+                                                "phoneNumber", "+905551234567",
+                                                "avatarUrl",
+                                                "https://example.com/avatar.png"))))
+                                .andExpect(status().isOk());
+
+                mockMvc.perform(put("/api/v1/users/me")
+                                .header(
+                                                HttpHeaders.AUTHORIZATION,
+                                                authorization)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {
+                                                    "fullName": "Test User",
+                                                    "phoneNumber": null,
+                                                    "avatarUrl": null
+                                                }
+                                                """))
+                                .andExpect(status().isOk());
+
+                var user = userRepository
+                                .findByEmail(email)
+                                .orElseThrow();
+
+                assertNull(user.getPhoneNumber());
+                assertNull(user.getAvatarUrl());
+        }
+
+        // =============================================
+        // ACCESS TO PROFILES SHOULD BE BLOCKED WITHOUT A TOKEN
+        // =============================================
+
+        @Test
+        void shouldRejectUnauthenticatedProfileRequests()
+                        throws Exception {
+
+                mockMvc.perform(get("/api/v1/users/me"))
+                                .andExpect(status().isUnauthorized());
+
+                mockMvc.perform(put("/api/v1/users/me")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json(Map.of(
+                                                "fullName", "Unauthorized User"))))
+                                .andExpect(status().isUnauthorized());
+        }
+
+        // =============================================
+        // HELPERS
+        // =============================================
+
+        private ResultActions register() throws Exception {
+
+                return mockMvc.perform(post(AUTH_URL + "/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json(Map.of(
+                                                "fullName", "HTTP Test User",
+                                                "email", email,
+                                                "password", PASSWORD))));
+        }
+
+        private JsonNode login() throws Exception {
+
+                JsonNode response = readResponse(
+                                mockMvc.perform(post(AUTH_URL + "/login")
+                                                .contentType(
+                                                                MediaType.APPLICATION_JSON)
+                                                .content(json(Map.of(
+                                                                "email", email,
+                                                                "password", PASSWORD))))
+                                                .andExpect(status().isOk())
+                                                .andExpect(jsonPath("$.accessToken").exists())
+                                                .andExpect(jsonPath("$.refreshToken").exists())
+                                                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                                                .andExpect(jsonPath("$.expiresIn").value(900))
+                                                .andExpect(jsonPath("$.refreshExpiresIn")
+                                                                .value(604800))
+                                                .andExpect(header().string(
+                                                                HttpHeaders.CACHE_CONTROL,
+                                                                "no-store")));
+
+                UUID familyId = UUID.fromString(
+                                jwtService.decodeAccessToken(
+                                                response.get("accessToken").asText()).getClaimAsString("sid"));
+
+                sessionIds.add(familyId);
+
+                return response;
+        }
+
+        private ResultActions refresh(String refreshToken)
+                        throws Exception {
+
+                return mockMvc.perform(post(AUTH_URL + "/refresh")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json(Map.of(
+                                                "refreshToken", refreshToken))));
+        }
+
+        private JsonNode readResponse(ResultActions result)
+                        throws Exception {
+
+                return jsonMapper.readTree(
+                                result.andReturn()
+                                                .getResponse()
+                                                .getContentAsString());
+        }
+
+        private String json(Object value) {
+
+                return jsonMapper.writeValueAsString(value);
+        }
+
+        private String bearer(String token) {
+
+                return "Bearer " + token;
+        }
+
+        @TestComponent
+        @RestController
+        static class ProbeController {
+
+                @GetMapping(PROBE_URL)
+                public Map<String, String> me(
+                                @AuthenticationPrincipal Jwt jwt) {
+
+                        return Map.of(
+                                        "userId",
+                                        jwt.getSubject());
+                }
+        }
 }

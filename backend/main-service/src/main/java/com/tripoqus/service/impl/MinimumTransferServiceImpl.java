@@ -26,11 +26,10 @@ public class MinimumTransferServiceImpl implements MinimumTransferService {
     private final Optional<OptimizationEngineClient> optimizationEngineClient;
 
     public MinimumTransferServiceImpl(
-        GroupRepository groupRepository,
-        GroupAccessService groupAccessService,
-        BalanceQueryService balanceQueryService,
-        Optional<OptimizationEngineClient> optimizationEngineClient
-    ) {
+            GroupRepository groupRepository,
+            GroupAccessService groupAccessService,
+            BalanceQueryService balanceQueryService,
+            Optional<OptimizationEngineClient> optimizationEngineClient) {
         this.groupRepository = groupRepository;
         this.groupAccessService = groupAccessService;
         this.balanceQueryService = balanceQueryService;
@@ -46,36 +45,49 @@ public class MinimumTransferServiceImpl implements MinimumTransferService {
         groupAccessService.requireActiveMember(groupId, actorUserId);
 
         Group group = groupRepository.findById(groupId)
-            .filter(g -> !Boolean.TRUE.equals(g.getIsDeleted()))
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
+                .filter(g -> !Boolean.TRUE.equals(g.getIsDeleted()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
 
         Map<UUID, BigDecimal> balances = balanceQueryService.getGroupBalances(groupId);
         verifyZeroSum(groupId, balances);
 
+        long nonZeroBalanceCount = balances.values()
+                .stream()
+                .filter(amount -> amount.signum() != 0)
+                .count();
+
+        if (nonZeroBalanceCount > 15) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Exact minimum transfer supports at most 15 participants");
+        }
+
         boolean allSettled = balances.values().stream()
-            .allMatch(amount -> amount.compareTo(BigDecimal.ZERO) == 0);
+                .allMatch(amount -> amount.compareTo(BigDecimal.ZERO) == 0);
         if (allSettled) {
             return new MinimumTransferResponse(groupId, group.getBaseCurrency(), List.of());
         }
 
-        OptimizationEngineClient client = optimizationEngineClient.orElseThrow(() ->
-            new ResponseStatusException(
+        OptimizationEngineClient client = optimizationEngineClient.orElseThrow(() -> new ResponseStatusException(
                 HttpStatus.SERVICE_UNAVAILABLE,
-                "Optimization engine is currently unavailable"
-            )
-        );
+                "Optimization engine is currently unavailable"));
 
         List<MinimumTransferResponse.TransferSuggestion> suggestions = client.calculateMinimumTransfers(
-            groupId,
-            group.getBaseCurrency(),
-            balances
-        );
+                groupId,
+                group.getBaseCurrency(),
+                balances);
+
+        if (suggestions == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Invalid optimization engine response");
+        }
 
         return new MinimumTransferResponse(
-            groupId,
-            group.getBaseCurrency(),
-            suggestions != null ? suggestions : List.of()
-        );
+                groupId,
+                group.getBaseCurrency(),
+                suggestions);
     }
 
     private void verifyZeroSum(UUID groupId, Map<UUID, BigDecimal> balances) {
@@ -87,8 +99,7 @@ public class MinimumTransferServiceImpl implements MinimumTransferService {
         }
         if (total.compareTo(BigDecimal.ZERO) != 0) {
             throw new IllegalStateException(
-                "Zero-sum invariant violated for group " + groupId + ": sum=" + total
-            );
+                    "Zero-sum invariant violated for group " + groupId + ": sum=" + total);
         }
     }
 }

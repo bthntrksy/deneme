@@ -233,7 +233,7 @@ class GroupServiceTest {
             null,
             "Europe/Istanbul",
             Currency.TRY,
-            51
+            16
         );
 
         ResponseStatusException ex = assertThrows(
