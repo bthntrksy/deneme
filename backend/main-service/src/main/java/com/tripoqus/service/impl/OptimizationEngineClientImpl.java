@@ -1,5 +1,6 @@
 package com.tripoqus.service.impl;
 
+import com.tripoqus.dto.internal.DayRecalculationRequest;
 import com.tripoqus.dto.internal.DiscoveryRequest;
 import com.tripoqus.dto.internal.DiscoveryResult;
 import com.tripoqus.dto.internal.MinTransferRequest;
@@ -26,6 +27,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Objects;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -48,6 +51,9 @@ public class OptimizationEngineClientImpl
 
     private static final String ROUTE_PLAN_PATH =
             "/internal/v1/optimize/routes/plan";
+
+    private static final String RECALCULATE_DAY_PATH =
+            "/internal/v1/optimize/routes/recalculate-day";
 
     private final RestClient restClient;
 
@@ -140,6 +146,86 @@ public class OptimizationEngineClientImpl
         validateRouteResult(request, result);
 
         return result;
+    }
+
+    @Override
+    public RoutePlanningResult recalculateDay(DayRecalculationRequest request) {
+        if (request == null || !isInRange(request.dayNumber(), 1, 14)
+                || (request.currentMinute() != null
+                    && !isInRange(request.currentMinute(), 0, 1440))
+                || request.visitedStops() == null) {
+            throw invalidRouteRequest();
+        }
+
+        // Reuse the common planning rules, but allow an empty remaining list.
+        RoutePlanningRequest common = new RoutePlanningRequest(
+                1, request.dayStartMinute(), request.dayEndMinute(),
+                request.transportMode(), request.accommodation(),
+                request.places(), request.mealWindows());
+        validateRouteRequest(common, true);
+
+        List<DayRecalculationRequest.VisitedStop> visited =
+                validateVisitedStops(request);
+        int earliest = request.dayStartMinute();
+        if (!visited.isEmpty()) {
+            earliest = Math.max(earliest,
+                    visited.get(visited.size() - 1).departureMinute());
+        }
+        if (request.currentMinute() != null) {
+            earliest = Math.max(earliest, request.currentMinute());
+        }
+        earliest = Math.min(earliest, request.dayEndMinute());
+
+        RoutePlanningResult result = postJson(routeRestClient,
+                RECALCULATE_DAY_PATH, request, RoutePlanningResult.class);
+        validateRouteResult(common, result, request.dayNumber(), visited, earliest);
+        return result;
+    }
+
+    private List<DayRecalculationRequest.VisitedStop> validateVisitedStops(
+            DayRecalculationRequest request) {
+        Set<String> ids = new HashSet<>();
+        for (var place : request.places()) {
+            ids.add(place.placeId());
+        }
+        for (var stop : request.visitedStops()) {
+            if (stop == null || isBlank(stop.name()) || stop.nodeType() == null
+                    || !isInRange(stop.arrivalMinute(), request.dayStartMinute(), request.dayEndMinute())
+                    || !isInRange(stop.departureMinute(), stop.arrivalMinute(), request.dayEndMinute())
+                    || !isInRange(stop.travelMinutesFromPrev(), 0, 1440)
+                    || !isInRange(stop.distanceKmFromPrev(), 0, Double.MAX_VALUE)
+                    || stop.estimatedCost() == null || stop.estimatedCost().signum() < 0) {
+                throw invalidRouteRequest();
+            }
+            switch (stop.nodeType()) {
+                case TIME_WINDOW_BREAK -> {
+                    if (stop.placeId() != null || stop.lat() != null || stop.lng() != null
+                            || stop.travelMinutesFromPrev() != 0 || stop.distanceKmFromPrev() != 0
+                            || stop.arrivalMinute() == stop.departureMinute()) {
+                        throw invalidRouteRequest();
+                    }
+                }
+                case ATTRACTION, MANDATORY_RESTAURANT -> {
+                    if (isBlank(stop.placeId()) || !ids.add(stop.placeId())
+                            || !isInRange(stop.lat(), -90, 90)
+                            || !isInRange(stop.lng(), -180, 180)) {
+                        throw invalidRouteRequest();
+                    }
+                }
+                default -> throw invalidRouteRequest();
+            }
+        }
+        var sorted = request.visitedStops().stream()
+                .sorted(Comparator.comparingInt(DayRecalculationRequest.VisitedStop::arrivalMinute))
+                .toList();
+        int previousDeparture = request.dayStartMinute();
+        for (var stop : sorted) {
+            if (stop.arrivalMinute() < previousDeparture) {
+                throw invalidRouteRequest();
+            }
+            previousDeparture = stop.departureMinute();
+        }
+        return sorted;
     }
 
     private <T> T postJson(
@@ -362,6 +448,10 @@ public class OptimizationEngineClientImpl
 
     private void validateRouteRequest(
             RoutePlanningRequest request) {
+        validateRouteRequest(request, false);
+    }
+
+    private void validateRouteRequest(RoutePlanningRequest request, boolean allowEmptyPlaces) {
 
         if (request == null
                 || request.days() < 1
@@ -396,7 +486,7 @@ public class OptimizationEngineClientImpl
                 || !isInRange(accommodation.lat(), -90, 90)
                 || !isInRange(accommodation.lng(), -180, 180)
                 || request.places() == null
-                || request.places().isEmpty()
+                || (!allowEmptyPlaces && request.places().isEmpty())
                 || request.mealWindows() == null
                 || request.mealWindows().size() > 3) {
 
@@ -467,6 +557,16 @@ public class OptimizationEngineClientImpl
     private void validateRouteResult(
             RoutePlanningRequest request,
             RoutePlanningResult result) {
+        validateRouteResult(request, result, 1, List.of(), request.dayStartMinute());
+    }
+
+    // For recalculation, request.days() is 1 but firstDay is the real day number.
+    private void validateRouteResult(
+            RoutePlanningRequest request,
+            RoutePlanningResult result,
+            int firstDay,
+            List<DayRecalculationRequest.VisitedStop> visited,
+            int earliest) {
 
         if (result == null
                 || result.days() == null
@@ -491,7 +591,7 @@ public class OptimizationEngineClientImpl
 
             if (day == null
                     || day.day() == null
-                    || day.day() != i + 1
+                    || day.day() != firstDay + i
                     || !isInRange(day.relaxationStage(), 0, 3)
                     || !isInRange(day.totalTravelMinutes(), 0, 1440)
                     || !isInRange(day.totalDistanceKm(), 0, Double.MAX_VALUE)) {
@@ -499,7 +599,7 @@ public class OptimizationEngineClientImpl
             }
 
             maxRelaxationStage = Math.max(maxRelaxationStage, day.relaxationStage());
-            validateDayStops(request, day, candidates, scheduledPlaceIds);
+            validateDayStops(request, day, candidates, scheduledPlaceIds, visited, earliest);
         }
 
         if (result.relaxationLevelReached() != maxRelaxationStage) {
@@ -512,7 +612,7 @@ public class OptimizationEngineClientImpl
                     || !candidates.containsKey(excluded.placeId())
                     || scheduledPlaceIds.contains(excluded.placeId())
                     || !excludedIds.add(excluded.placeId())
-                    || !isInRange(excluded.day(), 1, request.days())
+                    || !isInRange(excluded.day(), firstDay, firstDay + request.days() - 1)
                     || excluded.reasonCode() == null
                     || isBlank(excluded.reason())) {
                 throw invalidResponse();
@@ -540,7 +640,7 @@ public class OptimizationEngineClientImpl
         for (var warning : result.warnings()) {
             if (warning == null
                     || warning.code() == null
-                    || !isInRange(warning.day(), 1, request.days())
+                    || !isInRange(warning.day(), firstDay, firstDay + request.days() - 1)
                     || isBlank(warning.message())
                     || (warning.placeId() != null
                         && !candidates.containsKey(warning.placeId()))) {
@@ -553,10 +653,12 @@ public class OptimizationEngineClientImpl
             RoutePlanningRequest request,
             RoutePlanningResult.DayItinerary day,
             Map<String, RoutePlanningRequest.PlaceNode> candidates,
-            Set<String> scheduledPlaceIds) {
+            Set<String> scheduledPlaceIds,
+            List<DayRecalculationRequest.VisitedStop> visited,
+            int earliest) {
 
         var stops = day.stops();
-        if (stops == null || stops.size() < 2) {
+        if (stops == null || stops.size() < visited.size() + 2) {
             throw invalidResponse();
         }
 
@@ -565,6 +667,7 @@ public class OptimizationEngineClientImpl
 
         for (int i = 0; i < stops.size(); i++) {
             var stop = stops.get(i);
+            boolean historical = i > 0 && i <= visited.size();
 
             if (stop == null
                     || stop.order() == null
@@ -580,7 +683,7 @@ public class OptimizationEngineClientImpl
                     || stop.estimatedCost() == null
                     || stop.estimatedCost().signum() < 0
                     || stop.isSoftWindowRelaxed() == null
-                    || !Boolean.FALSE.equals(stop.isVisited())) {
+                    || !Boolean.valueOf(historical).equals(stop.isVisited())) {
                 throw invalidResponse();
             }
 
@@ -606,6 +709,15 @@ public class OptimizationEngineClientImpl
                 }
                 validateAccommodationStop(request, stop);
                 continue;
+            }
+
+            if (historical) {
+                validatePreservedStop(visited.get(i - 1), stop);
+                continue;
+            }
+
+            if (stop.arrivalMinute() < earliest) {
+                throw invalidResponse();
             }
 
             if (i == stops.size() - 1) {
@@ -652,16 +764,39 @@ public class OptimizationEngineClientImpl
         }
 
         boolean hasPlace = stops.stream().anyMatch(stop -> stop.placeId() != null);
-        if (hasPlace
-                && (day.distanceSource() == null
-                    || day.polylineSource() == null
-                    || isBlank(day.encodedPolyline()))) {
+        boolean hasNewPlace = stops.stream()
+                .anyMatch(stop -> stop.placeId() != null && !stop.isVisited());
+        if ((hasNewPlace && day.distanceSource() == null)
+                || (hasPlace && (day.polylineSource() == null
+                    || isBlank(day.encodedPolyline())))) {
             throw invalidResponse();
         }
 
         if ((day.encodedPolyline() == null) != (day.polylineSource() == null)) {
             throw invalidResponse();
         }
+    }
+
+    private void validatePreservedStop(
+            DayRecalculationRequest.VisitedStop expected,
+            RoutePlanningResult.ScheduledStop actual) {
+        if (!Objects.equals(expected.placeId(), actual.placeId())
+                || !expected.name().equals(actual.name())
+                || expected.nodeType() != actual.nodeType()
+                || !sameNullableCoordinate(actual.lat(), expected.lat())
+                || !sameNullableCoordinate(actual.lng(), expected.lng())
+                || expected.arrivalMinute() != actual.arrivalMinute()
+                || expected.departureMinute() != actual.departureMinute()
+                || expected.travelMinutesFromPrev() != actual.travelMinutesFromPrev()
+                || Math.abs(expected.distanceKmFromPrev() - actual.distanceKmFromPrev()) > 0.000001
+                || expected.hoursConfidence() != actual.hoursConfidence()
+                || expected.estimatedCost().compareTo(actual.estimatedCost()) != 0) {
+            throw invalidResponse();
+        }
+    }
+
+    private boolean sameNullableCoordinate(Double actual, Double expected) {
+        return expected == null ? actual == null : sameCoordinate(actual, expected);
     }
 
     private void validateAccommodationStop(
