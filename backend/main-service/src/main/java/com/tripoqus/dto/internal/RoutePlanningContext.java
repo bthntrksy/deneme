@@ -1,5 +1,7 @@
 package com.tripoqus.dto.internal;
 
+import com.tripoqus.entity.enums.PreferredPace;
+
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
@@ -14,7 +16,8 @@ public record RoutePlanningContext(
         RoutePlanningRequest.Accommodation accommodation,
         List<RoutePlanningRequest.MealWindow> mealWindows,
         BigDecimal maxBudgetPerPerson,
-        DiscoveryRequest discoveryRequest
+        DiscoveryRequest discoveryRequest,
+        PreferredPace preferredPace
 ) {
     public RoutePlanningContext {
         mealWindows = List.copyOf(mealWindows);

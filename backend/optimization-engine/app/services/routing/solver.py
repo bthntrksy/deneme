@@ -16,6 +16,7 @@ from app.schemas.routing import (
     RouteWarning,
     ScheduledStop,
     VisitedStop,
+    cost_in_cents,
 )
 from app.services.routing.clustering import (
     assign_restaurants_to_days,
@@ -39,6 +40,10 @@ END_NODE = 1
 FIRST_VISIT_NODE = 2
 
 
+class DayEndExceededError(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class _DaySettings:
     day_number: int
@@ -51,6 +56,7 @@ class _DaySettings:
     start_lat: float
     start_lng: float
     prefix: list[ScheduledStop] = field(default_factory=list)
+    budget_cents: int | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +213,15 @@ def _solve(
         else:
             routing.AddDisjunction(indices)
 
+    if settings.budget_cents is not None:
+        cost_of = [0, 0] + [cost_in_cents(n.place.estimated_cost) for n in nodes]
+
+        def cost_callback(from_index: int) -> int:
+            return cost_of[manager.IndexToNode(from_index)]
+
+        cost_index = routing.RegisterUnaryTransitCallback(cost_callback)
+        routing.AddDimension(cost_index, 0, settings.budget_cents, True, "Budget")
+
     solver = routing.solver()
     copies_by_place: dict[str, list[int]] = defaultdict(list)
     for node_idx, node in enumerate(nodes, start=FIRST_VISIT_NODE):
@@ -271,6 +286,27 @@ def _unserved_meals(solved: _Solved) -> set[int]:
     }
 
 
+def _minimum_mandatory_cost(plan: _Plan, optional_places: bool) -> int:
+    total = 0
+    if not optional_places:
+        total += sum(
+            cost_in_cents(n.place.estimated_cost) for n in plan.nodes if n.meal_index is None
+        )
+    used: set[str] = set()
+    for group in plan.meal_groups:
+        options = sorted(
+            (cost_in_cents(plan.nodes[i - FIRST_VISIT_NODE].place.estimated_cost),
+             str(plan.nodes[i - FIRST_VISIT_NODE].place.place_id))
+            for i in group
+        )
+        for cost, place_id in options:
+            if place_id not in used:
+                used.add(place_id)
+                total += cost
+                break
+    return total
+
+
 def _search_stages(
     attractions: list[PlaceNode],
     restaurants: list[PlaceNode],
@@ -284,6 +320,11 @@ def _search_stages(
         if plan.infeasible and not optional_places:
             continue
         if any(not group for group in plan.meal_groups) or not plan.nodes:
+            continue
+        if (
+            settings.budget_cents is not None
+            and _minimum_mandatory_cost(plan, optional_places) > settings.budget_cents
+        ):
             continue
         solved = _solve(plan, [], duration_matrix, settings, optional_places, False)
         if solved is not None:
@@ -402,6 +443,7 @@ def _excluded(place: PlaceNode, day: int, code: str) -> ExcludedPlace:
         "OUTSIDE_OPENING_HOURS": "Calisma saatleri gunun plan saatleriyle ortusmuyor.",
         "INSUFFICIENT_TIME": "Gunun suresi bu mekani rotaya eklemeye yetmedi.",
         "NO_FEASIBLE_ROUTE": "Bu gun icin uygun bir rota bulunamadi.",
+        "BUDGET_LIMIT": "Kisi basi butce bu mekani eklemeye yetmedi.",
     }
     return ExcludedPlace(place_id=place.place_id, day=day, reason_code=code, reason=reasons[code])
 
@@ -491,13 +533,24 @@ def _solve_single_day(
                     break_stops.append(_break_stop(meal_break, start_minute))
                     scheduled_meal_breaks.add(meal_break.meal_index)
 
+        spent = sum(cost_in_cents(s.estimated_cost) for s in new_stops)
         for node_idx, visit in enumerate(plan.nodes, start=FIRST_VISIT_NODE):
             if visit.meal_index is None and node_idx not in visited_nodes:
-                excluded.append(_excluded(visit.place, day_number, "INSUFFICIENT_TIME"))
+                over_budget = (
+                    settings.budget_cents is not None
+                    and spent + cost_in_cents(visit.place.estimated_cost) > settings.budget_cents
+                )
+                code = "BUDGET_LIMIT" if over_budget else "INSUFFICIENT_TIME"
+                excluded.append(_excluded(visit.place, day_number, code))
     else:
         for visit in plan.nodes:
             if visit.meal_index is None:
-                excluded.append(_excluded(visit.place, day_number, "NO_FEASIBLE_ROUTE"))
+                over_budget = (
+                    settings.budget_cents is not None
+                    and cost_in_cents(visit.place.estimated_cost) > settings.budget_cents
+                )
+                code = "BUDGET_LIMIT" if over_budget else "NO_FEASIBLE_ROUTE"
+                excluded.append(_excluded(visit.place, day_number, code))
         cursor = settings.start_minute
         for meal_index in sorted(break_meals):
             meal_break = _meal_break(meal_index, settings.meal_windows[meal_index], settings)
@@ -512,6 +565,11 @@ def _solve_single_day(
         return_min = duration_matrix[START_NODE][END_NODE]
         return_km = distance_matrix[START_NODE][END_NODE]
         end_arrival = cursor + return_min
+        if end_arrival > settings.day_end:
+            raise DayEndExceededError(
+                f"{day_number}. gun icin kalan sure konaklamaya donmeye yetmiyor; "
+                "gunluk bitis saati asilir."
+            )
 
     total_travel_minutes += return_min
     total_distance_km += return_km
@@ -624,10 +682,23 @@ def optimize_itinerary(request: RouteOptimizationRequest) -> RouteOptimizationRe
         len(request.meal_windows),
     )
 
+    remaining_budget = (
+        cost_in_cents(request.max_budget_per_person)
+        if request.max_budget_per_person is not None
+        else None
+    )
+    demands = [
+        _day_demand(day_places, day_restaurants, len(request.meal_windows))
+        for day_places, day_restaurants in zip(day_clusters, restaurant_groups)
+    ]
+
     results = []
     for day_idx, (day_places, day_restaurants) in enumerate(
         zip(day_clusters, restaurant_groups), start=1
     ):
+        day_budget = None
+        if remaining_budget is not None:
+            day_budget = _day_budget(remaining_budget, demands[day_idx - 1:])
         settings = _DaySettings(
             day_number=day_idx,
             day_start=request.day_start_minute,
@@ -638,11 +709,42 @@ def optimize_itinerary(request: RouteOptimizationRequest) -> RouteOptimizationRe
             meal_windows=list(request.meal_windows),
             start_lat=request.accommodation.lat,
             start_lng=request.accommodation.lng,
+            budget_cents=day_budget,
         )
         centroid = centers[day_idx - 1] if day_places else None
-        results.append(_solve_single_day(settings, day_places, day_restaurants, centroid))
+        result = _solve_single_day(settings, day_places, day_restaurants, centroid)
+        results.append(result)
+        if remaining_budget is not None:
+            remaining_budget -= _planned_cost(result[0])
 
     return _build_response(results)
+
+
+def _day_demand(
+    attractions: list[PlaceNode],
+    restaurants: list[PlaceNode],
+    meal_count: int,
+) -> int:
+    attraction_cost = sum(cost_in_cents(p.estimated_cost) for p in attractions)
+    cheapest_meals = sorted(cost_in_cents(r.estimated_cost) for r in restaurants)[:meal_count]
+    return attraction_cost + sum(cheapest_meals)
+
+
+def _day_budget(remaining: int, demands: list[int]) -> int:
+    if len(demands) == 1:
+        return remaining
+    total_demand = sum(demands)
+    if total_demand == 0:
+        return remaining // len(demands)
+    return remaining * demands[0] // total_demand
+
+
+def _planned_cost(itinerary: DayItinerary) -> int:
+    return sum(
+        cost_in_cents(s.estimated_cost)
+        for s in itinerary.stops
+        if s.place_id is not None and not s.is_visited
+    )
 
 
 def _visited_to_stop(stop: VisitedStop) -> ScheduledStop:
@@ -704,6 +806,12 @@ def recalculate_day(request: DayRecalculationRequest) -> RouteOptimizationRespon
         start_lat=start_lat,
         start_lng=start_lng,
         prefix=[_visited_to_stop(s) for s in visited],
+        budget_cents=(
+            cost_in_cents(request.max_budget_per_person)
+            - sum(cost_in_cents(s.estimated_cost) for s in visited)
+            if request.max_budget_per_person is not None
+            else None
+        ),
     )
 
     place_coords = [(p.lat, p.lng) for p in attractions] + [

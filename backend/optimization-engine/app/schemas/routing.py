@@ -1,10 +1,26 @@
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.common import HoursConfidence
 
 PlaceId = str | int
+
+MAX_BUDGET_PER_PERSON = Decimal("9999999999.99")
+CENT = Decimal("0.01")
+
+
+def cost_in_cents(amount: Decimal) -> int:
+    return int((amount * 100).to_integral_value(rounding=ROUND_CEILING))
+
+
+def _validate_budget(budget: Decimal | None) -> None:
+    if budget is None:
+        return
+    if not budget.is_finite() or budget < 0 or budget > MAX_BUDGET_PER_PERSON:
+        raise ValueError("max_budget_per_person 0 ile 9999999999.99 arasinda olmalidir.")
+    if budget != budget.quantize(CENT):
+        raise ValueError("max_budget_per_person en fazla 2 ondalik basamak icermelidir.")
 
 NodeType = Literal[
     "START_ACCOMMODATION",
@@ -24,6 +40,7 @@ ExclusionCode = Literal[
     "OUTSIDE_OPENING_HOURS",
     "INSUFFICIENT_TIME",
     "NO_FEASIBLE_ROUTE",
+    "BUDGET_LIMIT",
 ]
 
 DistanceSource = Literal["OPENROUTESERVICE", "HAVERSINE"]
@@ -82,12 +99,14 @@ class RouteOptimizationRequest(BaseModel):
     accommodation: AccommodationNode
     places: list[PlaceNode] = Field(default_factory=list)
     meal_windows: list[MealWindow] = Field(default_factory=_default_meal_windows, max_length=3)
+    max_budget_per_person: Decimal | None = None
 
     @model_validator(mode="after")
     def validate_day_window(self) -> "RouteOptimizationRequest":
         if self.day_end_minute <= self.day_start_minute:
             raise ValueError("day_end_minute, day_start_minute degerinden buyuk olmalidir.")
         _validate_meal_windows(self.meal_windows)
+        _validate_budget(self.max_budget_per_person)
         return self
 
 
@@ -136,12 +155,20 @@ class DayRecalculationRequest(BaseModel):
     meal_windows: list[MealWindow] = Field(default_factory=_default_meal_windows, max_length=3)
     visited_stops: list[VisitedStop] = Field(default_factory=list)
     places: list[PlaceNode] = Field(default_factory=list)
+    max_budget_per_person: Decimal | None = None
 
     @model_validator(mode="after")
     def validate_recalculation(self) -> "DayRecalculationRequest":
         if self.day_end_minute <= self.day_start_minute:
             raise ValueError("day_end_minute, day_start_minute degerinden buyuk olmalidir.")
         _validate_meal_windows(self.meal_windows)
+        _validate_budget(self.max_budget_per_person)
+        if self.max_budget_per_person is not None:
+            visited_cost = sum(cost_in_cents(s.estimated_cost) for s in self.visited_stops)
+            if visited_cost > cost_in_cents(self.max_budget_per_person):
+                raise ValueError(
+                    "Ziyaret edilmis duraklarin maliyeti max_budget_per_person degerini asiyor."
+                )
 
         ordered = sorted(self.visited_stops, key=lambda s: s.arrival_minute)
         for previous, current in zip(ordered, ordered[1:]):

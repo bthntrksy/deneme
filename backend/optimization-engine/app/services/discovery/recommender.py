@@ -23,6 +23,10 @@ GEMINI_URL = (
 
 CENT = Decimal("0.01")
 
+
+class PlaceProviderUnavailableError(RuntimeError):
+    pass
+
 VALID_NODE_TYPES = ("ATTRACTION", "MANDATORY_RESTAURANT")
 
 FREE_KEYWORDS = ("park", "garden", "viewpoint", "beach", "artwork")
@@ -130,11 +134,15 @@ async def _fetch_overpass_candidates(
             resp = await client.post(OVERPASS_URL, data={"data": query})
             resp.raise_for_status()
             elements = resp.json().get("elements", [])
-    except Exception:
-        return []
+    except Exception as exc:
+        raise PlaceProviderUnavailableError("Overpass API'ye ulasilamadi.") from exc
+    if not isinstance(elements, list):
+        raise PlaceProviderUnavailableError("Overpass API gecersiz yanit dondurdu.")
 
     candidates: list[CandidatePlace] = []
     for el in elements:
+        if not isinstance(el, dict) or el.get("lat") is None or el.get("lon") is None:
+            continue
         tags_dict = el.get("tags", {})
         name = tags_dict.get("name")
         if not name:
@@ -363,12 +371,15 @@ async def _rank_with_gemini(
             items = _extract_json_array(text)
 
             results: list[DiscoveredPlace] = []
+            returned_ids: set[str] = set()
             for item in items:
                 if not isinstance(item, dict):
                     continue
-                cand = candidate_map.get(str(item.get("place_id", "")))
-                if not cand:
+                place_id = str(item.get("place_id", ""))
+                cand = candidate_map.get(place_id)
+                if not cand or place_id in returned_ids:
                     continue
+                returned_ids.add(place_id)
                 results.append(_place_from_llm_item(request, cand, item))
 
             if results:
@@ -378,6 +389,18 @@ async def _rank_with_gemini(
             continue
 
     return None
+
+
+def _unique_candidates(candidates: list[CandidatePlace]) -> list[CandidatePlace]:
+    seen: set[str] = set()
+    unique: list[CandidatePlace] = []
+    for candidate in candidates:
+        key = str(candidate.place_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(candidate)
+    return unique
 
 
 async def discover_places(
@@ -391,6 +414,7 @@ async def discover_places(
             lng=request.lng,
             radius_meters=request.radius_meters,
         )
+    candidates = _unique_candidates(candidates)
 
     if not candidates:
         return DiscoveryResponse(

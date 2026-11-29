@@ -359,3 +359,119 @@ def test_discovery_endpoint_requires_supported_currency():
     response = client.post("/internal/v1/optimize/places/discover", json=payload)
 
     assert response.status_code == 422
+
+
+def _overpass_payload():
+    return {
+        "city": "Istanbul",
+        "lat": 41.0082,
+        "lng": 28.9784,
+        "currency": "TRY",
+    }
+
+
+def test_overpass_connection_error_returns_503(monkeypatch):
+    async def failing_post(self, url, *args, **kwargs):
+        raise httpx.ConnectError("baglanti yok", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", failing_post)
+
+    response = client.post("/internal/v1/optimize/places/discover", json=_overpass_payload())
+
+    assert response.status_code == 503
+
+
+def test_overpass_server_error_returns_503(monkeypatch):
+    async def server_error(self, url, *args, **kwargs):
+        return httpx.Response(status_code=504, text="timeout", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", server_error)
+
+    response = client.post("/internal/v1/optimize/places/discover", json=_overpass_payload())
+
+    assert response.status_code == 503
+
+
+def test_overpass_invalid_payload_returns_503(monkeypatch):
+    async def invalid_body(self, url, *args, **kwargs):
+        return httpx.Response(
+            status_code=200, json={"elements": "bozuk"}, request=httpx.Request("POST", url)
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", invalid_body)
+
+    response = client.post("/internal/v1/optimize/places/discover", json=_overpass_payload())
+
+    assert response.status_code == 503
+
+
+def test_overpass_with_no_places_returns_empty_list(monkeypatch):
+    async def empty_result(self, url, *args, **kwargs):
+        return httpx.Response(
+            status_code=200, json={"elements": []}, request=httpx.Request("POST", url)
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", empty_result)
+
+    response = client.post("/internal/v1/optimize/places/discover", json=_overpass_payload())
+
+    assert response.status_code == 200
+    assert response.json()["places"] == []
+
+
+@pytest.mark.anyio
+async def test_duplicate_candidate_ids_are_returned_once():
+    empty_rotator = APIKeyRotator(keys=[], max_requests_per_key=19)
+    duplicate = {
+        "place_id": "dup",
+        "name": "Ayni Mekan",
+        "category": "museum",
+        "lat": 41.0,
+        "lng": 29.0,
+    }
+    request = DiscoveryRequest(
+        city="Istanbul",
+        lat=41.0082,
+        lng=28.9784,
+        currency="TRY",
+        candidate_places=[
+            CandidatePlace(**duplicate),
+            CandidatePlace(**{**duplicate, "name": "Ayni Mekan Kopya"}),
+            CandidatePlace(place_id="other", name="Baska", category="museum", lat=41.01, lng=29.01),
+        ],
+    )
+
+    result = await recommender.discover_places(request, rotator=empty_rotator)
+
+    assert sorted(p.place_id for p in result.places) == ["dup", "other"]
+    assert next(p for p in result.places if p.place_id == "dup").name == "Ayni Mekan"
+
+
+@pytest.mark.anyio
+async def test_llm_duplicate_place_ids_are_returned_once(monkeypatch):
+    rotator = APIKeyRotator(keys=["dummy-key-1"], max_requests_per_key=19)
+    item = {
+        "place_id": "c1",
+        "node_type": "ATTRACTION",
+        "visit_duration_minutes": 60,
+        "open_minute": 540,
+        "close_minute": 1080,
+        "match_score": 0.9,
+        "reason": "ilk",
+    }
+    _fake_gemini(monkeypatch, [item, {**item, "match_score": 0.95, "reason": "tekrar"}])
+
+    request = DiscoveryRequest(
+        city="Ankara",
+        lat=39.9208,
+        lng=32.8541,
+        currency="TRY",
+        candidate_places=[
+            CandidatePlace(place_id="c1", name="Muze", category="museum", lat=39.93, lng=32.86)
+        ],
+    )
+
+    result = await recommender.discover_places(request, rotator=rotator)
+
+    assert [p.place_id for p in result.places] == ["c1"]
+    assert result.places[0].reason == "ilk"

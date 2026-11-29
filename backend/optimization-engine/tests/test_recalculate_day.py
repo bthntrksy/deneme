@@ -10,7 +10,7 @@ from app.schemas.routing import (
     VisitedStop,
 )
 from app.services.routing.distance import estimate_leg
-from app.services.routing.solver import recalculate_day
+from app.services.routing.solver import DayEndExceededError, recalculate_day
 
 client = TestClient(app)
 
@@ -268,3 +268,73 @@ def test_recalculate_day_endpoint_rejects_duplicate_place():
     response = client.post(ENDPOINT, json=payload)
 
     assert response.status_code == 422
+
+
+FAR_PLACE = (40.12, 32.86)
+
+
+def _visited_far(departure):
+    return VisitedStop(
+        place_id="far",
+        name="Uzak Mekan",
+        node_type="ATTRACTION",
+        lat=FAR_PLACE[0],
+        lng=FAR_PLACE[1],
+        arrival_minute=departure - 60,
+        departure_minute=departure,
+    )
+
+
+def test_recalculation_fails_clearly_when_return_exceeds_day_end():
+    request = DayRecalculationRequest(
+        day_number=1,
+        day_end_minute=1200,
+        accommodation=HOTEL,
+        meal_windows=[],
+        visited_stops=[_visited_far(1190)],
+        places=[_castle()],
+    )
+
+    with pytest.raises(DayEndExceededError):
+        recalculate_day(request)
+
+
+def test_recalculation_endpoint_returns_422_when_return_exceeds_day_end():
+    payload = {
+        "day_number": 1,
+        "day_end_minute": 1200,
+        "meal_windows": [],
+        "accommodation": {"name": "Otel", "lat": HOTEL.lat, "lng": HOTEL.lng},
+        "visited_stops": [
+            {
+                "place_id": "far",
+                "name": "Uzak Mekan",
+                "node_type": "ATTRACTION",
+                "lat": FAR_PLACE[0],
+                "lng": FAR_PLACE[1],
+                "arrival_minute": 1130,
+                "departure_minute": 1190,
+            }
+        ],
+    }
+
+    response = client.post(ENDPOINT, json=payload)
+
+    assert response.status_code == 422
+
+
+def test_recalculation_never_plans_past_day_end():
+    request = DayRecalculationRequest(
+        day_number=1,
+        day_end_minute=1200,
+        accommodation=HOTEL,
+        meal_windows=[],
+        visited_stops=[_visited_far(1080)],
+        places=[_castle(), PlaceNode(place_id="a2", name="Atakule", lat=39.8861, lng=32.8559)],
+    )
+
+    result = recalculate_day(request)
+
+    for stop in result.days[0].stops:
+        assert stop.departure_minute <= 1200
+    assert result.days[0].stops[-1].node_type == "END_ACCOMMODATION"
