@@ -114,9 +114,9 @@ class AuthenticationHttpIntegrationTest {
 
                 JsonNode initial = login();
 
-                String accessToken = initial.get("accessToken").asText();
+                String accessToken = initial.get("accessToken").stringValue();
 
-                String refreshToken = initial.get("refreshToken").asText();
+                String refreshToken = initial.get("refreshToken").stringValue();
 
                 // Protected endpoint must accept the access token
                 mockMvc.perform(get(PROBE_URL)
@@ -133,9 +133,9 @@ class AuthenticationHttpIntegrationTest {
                                                                 HttpHeaders.CACHE_CONTROL,
                                                                 "no-store")));
 
-                String newAccessToken = refreshed.get("accessToken").asText();
+                String newAccessToken = refreshed.get("accessToken").stringValue();
 
-                String newRefreshToken = refreshed.get("refreshToken").asText();
+                String newRefreshToken = refreshed.get("refreshToken").stringValue();
 
                 assertNotEquals(accessToken, newAccessToken);
                 assertNotEquals(refreshToken, newRefreshToken);
@@ -247,15 +247,15 @@ class AuthenticationHttpIntegrationTest {
 
                 JsonNode initial = login();
 
-                String oldRefreshToken = initial.get("refreshToken").asText();
+                String oldRefreshToken = initial.get("refreshToken").stringValue();
 
                 JsonNode refreshed = readResponse(
                                 refresh(oldRefreshToken)
                                                 .andExpect(status().isOk()));
 
-                String newAccessToken = refreshed.get("accessToken").asText();
+                String newAccessToken = refreshed.get("accessToken").stringValue();
 
-                String newRefreshToken = refreshed.get("refreshToken").asText();
+                String newRefreshToken = refreshed.get("refreshToken").stringValue();
 
                 // Reuse a previously rotated refresh token
                 refresh(oldRefreshToken)
@@ -314,7 +314,7 @@ class AuthenticationHttpIntegrationTest {
 
                 JsonNode session = login();
 
-                String accessToken = session.get("accessToken").asText();
+                String accessToken = session.get("accessToken").stringValue();
 
                 mockMvc.perform(get("/api/v1/users/me")
                                 .header(
@@ -345,7 +345,7 @@ class AuthenticationHttpIntegrationTest {
 
                 JsonNode session = login();
 
-                String accessToken = session.get("accessToken").asText();
+                String accessToken = session.get("accessToken").stringValue();
 
                 mockMvc.perform(put("/api/v1/users/me")
                                 .header(
@@ -408,7 +408,7 @@ class AuthenticationHttpIntegrationTest {
                                                 HttpHeaders.AUTHORIZATION,
                                                 bearer(
                                                                 session.get("accessToken")
-                                                                                .asText()))
+                                                                                .stringValue()))
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(json(Map.of(
                                                 "fullName", "",
@@ -440,7 +440,7 @@ class AuthenticationHttpIntegrationTest {
                                                 HttpHeaders.AUTHORIZATION,
                                                 bearer(
                                                                 session.get("accessToken")
-                                                                                .asText()))
+                                                                                .stringValue()))
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(json(Map.of(
                                                 "fullName", "Test User",
@@ -464,7 +464,7 @@ class AuthenticationHttpIntegrationTest {
                 JsonNode session = login();
 
                 String authorization = bearer(
-                                session.get("accessToken").asText());
+                                session.get("accessToken").stringValue());
 
                 mockMvc.perform(put("/api/v1/users/me")
                                 .header(
@@ -554,7 +554,7 @@ class AuthenticationHttpIntegrationTest {
 
                 UUID familyId = UUID.fromString(
                                 jwtService.decodeAccessToken(
-                                                response.get("accessToken").asText()).getClaimAsString("sid"));
+                                                response.get("accessToken").stringValue()).getClaimAsString("sid"));
 
                 sessionIds.add(familyId);
 

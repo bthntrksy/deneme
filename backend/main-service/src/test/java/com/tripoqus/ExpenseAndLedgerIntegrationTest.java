@@ -14,7 +14,6 @@ import com.tripoqus.entity.enums.ExpenseCategory;
 import com.tripoqus.entity.enums.ExpenseStatus;
 import com.tripoqus.entity.enums.FinancialLedgerEntryType;
 import com.tripoqus.repository.ExpenseRepository;
-import com.tripoqus.repository.ExpenseSplitRepository;
 import com.tripoqus.repository.FinancialLedgerEntryRepository;
 import com.tripoqus.service.BalanceQueryService;
 import com.tripoqus.service.ExpenseService;
@@ -60,9 +59,6 @@ class ExpenseAndLedgerIntegrationTest {
 
     @Autowired
     private ExpenseRepository expenseRepository;
-
-    @Autowired
-    private ExpenseSplitRepository expenseSplitRepository;
 
     @Autowired
     private FinancialLedgerEntryRepository financialLedgerEntryRepository;
