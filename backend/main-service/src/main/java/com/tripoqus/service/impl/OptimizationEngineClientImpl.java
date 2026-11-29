@@ -4,6 +4,8 @@ import com.tripoqus.dto.internal.DiscoveryRequest;
 import com.tripoqus.dto.internal.DiscoveryResult;
 import com.tripoqus.dto.internal.MinTransferRequest;
 import com.tripoqus.dto.internal.MinTransferResult;
+import com.tripoqus.dto.internal.RoutePlanningRequest;
+import com.tripoqus.dto.internal.RoutePlanningResult;
 import com.tripoqus.dto.response.MinimumTransferResponse;
 import com.tripoqus.entity.enums.Currency;
 import com.tripoqus.entity.enums.ItineraryStopNodeType;
@@ -44,19 +46,28 @@ public class OptimizationEngineClientImpl
     private static final String DISCOVERY_PATH =
             "/internal/v1/optimize/places/discover";
 
+    private static final String ROUTE_PLAN_PATH =
+            "/internal/v1/optimize/routes/plan";
+
     private final RestClient restClient;
 
     private final RestClient discoveryRestClient;
+
+    private final RestClient routeRestClient;
 
     public OptimizationEngineClientImpl(
             @Qualifier("optimizationRestClient")
             RestClient restClient,
 
             @Qualifier("discoveryRestClient")
-            RestClient discoveryRestClient) {
+            RestClient discoveryRestClient,
+
+            @Qualifier("routeRestClient")
+            RestClient routeRestClient) {
 
         this.restClient = restClient;
         this.discoveryRestClient = discoveryRestClient;
+        this.routeRestClient = routeRestClient;
     }
 
     @Override
@@ -109,6 +120,24 @@ public class OptimizationEngineClientImpl
         );
 
         validateDiscoveryResult(request, result);
+
+        return result;
+    }
+
+    @Override
+    public RoutePlanningResult planRoute(
+            RoutePlanningRequest request) {
+
+        validateRouteRequest(request);
+
+        RoutePlanningResult result = postJson(
+                routeRestClient,
+                ROUTE_PLAN_PATH,
+                request,
+                RoutePlanningResult.class
+        );
+
+        validateRouteResult(request, result);
 
         return result;
     }
@@ -331,6 +360,328 @@ public class OptimizationEngineClientImpl
         }
     }
 
+    private void validateRouteRequest(
+            RoutePlanningRequest request) {
+
+        if (request == null
+                || request.days() < 1
+                || request.days() > 14) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Trip duration must be between 1 and 14 days"
+            );
+        }
+
+        if (request.dayStartMinute() < 0
+                || request.dayEndMinute() > 1440
+                || request.dayStartMinute() >= request.dayEndMinute()) {
+
+            throw invalidRouteRequest();
+        }
+
+        if (!"walking".equals(request.transportMode())
+                && !"driving".equals(request.transportMode())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Unsupported transport mode"
+            );
+        }
+
+        var accommodation = request.accommodation();
+
+        if (accommodation == null
+                || isBlank(accommodation.name())
+                || !isInRange(accommodation.lat(), -90, 90)
+                || !isInRange(accommodation.lng(), -180, 180)
+                || request.places() == null
+                || request.places().isEmpty()
+                || request.mealWindows() == null
+                || request.mealWindows().size() > 3) {
+
+            throw invalidRouteRequest();
+        }
+
+        Set<String> placeIds = new HashSet<>();
+
+        for (var place : request.places()) {
+
+            if (place == null
+                    || isBlank(place.placeId())
+                    || isBlank(place.name())
+                    || !placeIds.add(place.placeId())
+                    || !isInRange(place.lat(), -90, 90)
+                    || !isInRange(place.lng(), -180, 180)
+                    || !isInRange(place.priority(), 1, 5)
+                    || !isInRange(place.visitDurationMinutes(), 0, 480)
+                    || !isInRange(place.openMinute(), 0, 1440)
+                    || !isInRange(place.closeMinute(), 0, 1440)
+                    || place.openMinute() > place.closeMinute()
+                    || place.hoursConfidence() == null
+                    || place.estimatedCost() == null
+                    || place.estimatedCost().signum() < 0) {
+
+                throw invalidRouteRequest();
+            }
+
+            if (place.nodeType() != ItineraryStopNodeType.ATTRACTION
+                    && place.nodeType() != ItineraryStopNodeType.MANDATORY_RESTAURANT) {
+
+                throw invalidRouteRequest();
+            }
+        }
+
+        var mealWindows = request.mealWindows();
+
+        for (var meal : mealWindows) {
+
+            if (meal == null
+                    || isBlank(meal.name())
+                    || meal.name().length() > 100
+                    || !isInRange(meal.startMinute(), 0, 1440)
+                    || !isInRange(meal.endMinute(), 0, 1440)
+                    || !isInRange(meal.durationMinutes(), 15, 180)
+                    || meal.endMinute() - meal.startMinute() < meal.durationMinutes()) {
+
+                throw invalidRouteRequest();
+            }
+        }
+
+        var sortedMeals = mealWindows.stream()
+                .sorted(java.util.Comparator.comparingInt(
+                        RoutePlanningRequest.MealWindow::startMinute
+                ))
+                .toList();
+
+        for (int i = 1; i < sortedMeals.size(); i++) {
+
+            if (sortedMeals.get(i).startMinute()
+                    < sortedMeals.get(i - 1).endMinute()) {
+
+                throw invalidRouteRequest();
+            }
+        }
+    }
+
+    private void validateRouteResult(
+            RoutePlanningRequest request,
+            RoutePlanningResult result) {
+
+        if (result == null
+                || result.days() == null
+                || result.days().size() != request.days()
+                || !isInRange(result.relaxationLevelReached(), 0, 3)
+                || result.unassignedPlaceIds() == null
+                || result.excludedPlaces() == null
+                || result.warnings() == null) {
+            throw invalidResponse();
+        }
+
+        Map<String, RoutePlanningRequest.PlaceNode> candidates = new HashMap<>();
+        for (var place : request.places()) {
+            candidates.put(place.placeId(), place);
+        }
+
+        Set<String> scheduledPlaceIds = new HashSet<>();
+        int maxRelaxationStage = 0;
+
+        for (int i = 0; i < result.days().size(); i++) {
+            var day = result.days().get(i);
+
+            if (day == null
+                    || day.day() == null
+                    || day.day() != i + 1
+                    || !isInRange(day.relaxationStage(), 0, 3)
+                    || !isInRange(day.totalTravelMinutes(), 0, 1440)
+                    || !isInRange(day.totalDistanceKm(), 0, Double.MAX_VALUE)) {
+                throw invalidResponse();
+            }
+
+            maxRelaxationStage = Math.max(maxRelaxationStage, day.relaxationStage());
+            validateDayStops(request, day, candidates, scheduledPlaceIds);
+        }
+
+        if (result.relaxationLevelReached() != maxRelaxationStage) {
+            throw invalidResponse();
+        }
+
+        Set<String> excludedIds = new HashSet<>();
+        for (var excluded : result.excludedPlaces()) {
+            if (excluded == null
+                    || !candidates.containsKey(excluded.placeId())
+                    || scheduledPlaceIds.contains(excluded.placeId())
+                    || !excludedIds.add(excluded.placeId())
+                    || !isInRange(excluded.day(), 1, request.days())
+                    || excluded.reasonCode() == null
+                    || isBlank(excluded.reason())) {
+                throw invalidResponse();
+            }
+        }
+
+        Set<String> unassignedIds = new HashSet<>(result.unassignedPlaceIds());
+        if (unassignedIds.size() != result.unassignedPlaceIds().size()
+                || !unassignedIds.equals(excludedIds)) {
+            throw invalidResponse();
+        }
+
+        for (var candidate : candidates.values()) {
+            boolean mustBeAccountedFor =
+                    candidate.nodeType() == ItineraryStopNodeType.ATTRACTION
+                            || request.mealWindows().isEmpty();
+
+            if (mustBeAccountedFor
+                    && !scheduledPlaceIds.contains(candidate.placeId())
+                    && !excludedIds.contains(candidate.placeId())) {
+                throw invalidResponse();
+            }
+        }
+
+        for (var warning : result.warnings()) {
+            if (warning == null
+                    || warning.code() == null
+                    || !isInRange(warning.day(), 1, request.days())
+                    || isBlank(warning.message())
+                    || (warning.placeId() != null
+                        && !candidates.containsKey(warning.placeId()))) {
+                throw invalidResponse();
+            }
+        }
+    }
+
+    private void validateDayStops(
+            RoutePlanningRequest request,
+            RoutePlanningResult.DayItinerary day,
+            Map<String, RoutePlanningRequest.PlaceNode> candidates,
+            Set<String> scheduledPlaceIds) {
+
+        var stops = day.stops();
+        if (stops == null || stops.size() < 2) {
+            throw invalidResponse();
+        }
+
+        int previousDeparture = request.dayStartMinute();
+        long calculatedTravelMinutes = 0;
+
+        for (int i = 0; i < stops.size(); i++) {
+            var stop = stops.get(i);
+
+            if (stop == null
+                    || stop.order() == null
+                    || stop.order() != i + 1
+                    || stop.nodeType() == null
+                    || isBlank(stop.name())
+                    || !isInRange(stop.arrivalMinute(), request.dayStartMinute(), request.dayEndMinute())
+                    || !isInRange(stop.departureMinute(), request.dayStartMinute(), request.dayEndMinute())
+                    || stop.departureMinute() < stop.arrivalMinute()
+                    || stop.arrivalMinute() < previousDeparture
+                    || !isInRange(stop.travelMinutesFromPrev(), 0, 1440)
+                    || !isInRange(stop.distanceKmFromPrev(), 0, Double.MAX_VALUE)
+                    || stop.estimatedCost() == null
+                    || stop.estimatedCost().signum() < 0
+                    || stop.isSoftWindowRelaxed() == null
+                    || !Boolean.FALSE.equals(stop.isVisited())) {
+                throw invalidResponse();
+            }
+
+            if ((stop.timeWindowStartMinute() == null) != (stop.timeWindowEndMinute() == null)) {
+                throw invalidResponse();
+            }
+
+            if (stop.timeWindowStartMinute() != null
+                    && (!isInRange(stop.timeWindowStartMinute(), 0, 1440)
+                        || !isInRange(stop.timeWindowEndMinute(), 0, 1440)
+                        || stop.timeWindowStartMinute() > stop.timeWindowEndMinute())) {
+                throw invalidResponse();
+            }
+
+            calculatedTravelMinutes += stop.travelMinutesFromPrev();
+            previousDeparture = stop.departureMinute();
+
+            if (i == 0) {
+                if (stop.nodeType() != ItineraryStopNodeType.START_ACCOMMODATION
+                        || stop.arrivalMinute() != request.dayStartMinute()
+                        || stop.travelMinutesFromPrev() != 0) {
+                    throw invalidResponse();
+                }
+                validateAccommodationStop(request, stop);
+                continue;
+            }
+
+            if (i == stops.size() - 1) {
+                if (stop.nodeType() != ItineraryStopNodeType.END_ACCOMMODATION) {
+                    throw invalidResponse();
+                }
+                validateAccommodationStop(request, stop);
+                continue;
+            }
+
+            if (stop.nodeType() == ItineraryStopNodeType.TIME_WINDOW_BREAK) {
+                if (stop.placeId() != null
+                        || stop.lat() != null
+                        || stop.lng() != null
+                        || stop.travelMinutesFromPrev() != 0
+                        || stop.distanceKmFromPrev() != 0
+                        || stop.departureMinute() <= stop.arrivalMinute()) {
+                    throw invalidResponse();
+                }
+                continue;
+            }
+
+            var candidate = candidates.get(stop.placeId());
+            if (candidate == null
+                    || candidate.nodeType() != stop.nodeType()
+                    || !scheduledPlaceIds.add(stop.placeId())
+                    || !sameCoordinate(stop.lat(), candidate.lat())
+                    || !sameCoordinate(stop.lng(), candidate.lng())
+                    || stop.hoursConfidence() != candidate.hoursConfidence()
+                    || stop.estimatedCost().compareTo(candidate.estimatedCost()) != 0
+                    || stop.departureMinute() - stop.arrivalMinute() != candidate.visitDurationMinutes()) {
+                throw invalidResponse();
+            }
+        }
+
+        if (calculatedTravelMinutes != day.totalTravelMinutes()) {
+            throw invalidResponse();
+        }
+
+        if (day.clusterCentroid() != null
+                && (!isInRange(day.clusterCentroid().lat(), -90, 90)
+                    || !isInRange(day.clusterCentroid().lng(), -180, 180))) {
+            throw invalidResponse();
+        }
+
+        boolean hasPlace = stops.stream().anyMatch(stop -> stop.placeId() != null);
+        if (hasPlace
+                && (day.distanceSource() == null
+                    || day.polylineSource() == null
+                    || isBlank(day.encodedPolyline()))) {
+            throw invalidResponse();
+        }
+
+        if ((day.encodedPolyline() == null) != (day.polylineSource() == null)) {
+            throw invalidResponse();
+        }
+    }
+
+    private void validateAccommodationStop(
+            RoutePlanningRequest request,
+            RoutePlanningResult.ScheduledStop stop) {
+
+        if (stop.placeId() != null
+                || !sameCoordinate(stop.lat(), request.accommodation().lat())
+                || !sameCoordinate(stop.lng(), request.accommodation().lng())
+                || !stop.arrivalMinute().equals(stop.departureMinute())) {
+            throw invalidResponse();
+        }
+    }
+
+    private boolean sameCoordinate(Double actual, double expected) {
+        return actual != null
+                && Double.isFinite(actual)
+                && Math.abs(actual - expected) <= 0.000001;
+    }
+
     private boolean isBlank(String value) {
 
         return value == null || value.isBlank();
@@ -356,6 +707,15 @@ public class OptimizationEngineClientImpl
 
         return new ResponseStatusException(
                 HttpStatus.BAD_GATEWAY,
-                "Invalid optimization engine response");
+                "Invalid optimization engine response"
+        );
+    }
+
+    private ResponseStatusException invalidRouteRequest() {
+
+        return new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Invalid route planning request"
+        );
     }
 }

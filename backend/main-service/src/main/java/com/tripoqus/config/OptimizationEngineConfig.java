@@ -12,56 +12,61 @@ import java.time.Duration;
 @Configuration
 public class OptimizationEngineConfig {
 
-    @Bean
-    public RestClient optimizationRestClient(
-            @Value("${optimization.base-url}")
-            String baseUrl,
+        @Bean
+        public RestClient optimizationRestClient(
+                        @Value("${optimization.base-url}") String baseUrl,
 
-            @Value("${optimization.connect-timeout}")
-            Duration connectTimeout,
+                        @Value("${optimization.connect-timeout}") Duration connectTimeout,
 
-            @Value("${optimization.read-timeout}")
-            Duration readTimeout) {
+                        @Value("${optimization.read-timeout}") Duration readTimeout) {
 
-        return buildClient(
-                baseUrl,
-                connectTimeout,
-                readTimeout
-        );
-    }
+                return buildClient(
+                                baseUrl,
+                                connectTimeout,
+                                readTimeout);
+        }
 
-    @Bean
-    public RestClient discoveryRestClient(
-            @Value("${optimization.base-url}")
-            String baseUrl,
+        @Bean
+        public RestClient discoveryRestClient(
+                        @Value("${optimization.base-url}") String baseUrl,
 
-            @Value("${optimization.connect-timeout}")
-            Duration connectTimeout,
+                        @Value("${optimization.connect-timeout}") Duration connectTimeout,
 
-            @Value("${optimization.discovery-read-timeout}")
-            Duration readTimeout) {
+                        @Value("${optimization.discovery-read-timeout}") Duration readTimeout) {
 
-        return buildClient(
-                baseUrl,
-                connectTimeout,
-                readTimeout
-        );
-    }
+                return buildClient(
+                                baseUrl,
+                                connectTimeout,
+                                readTimeout);
+        }
 
-    private RestClient buildClient(
-            String baseUrl,
-            Duration connectTimeout,
-            Duration readTimeout) {
+        private RestClient buildClient(
+                        String baseUrl,
+                        Duration connectTimeout,
+                        Duration readTimeout) {
 
-        SimpleClientHttpRequestFactory requestFactory =
-                new SimpleClientHttpRequestFactory();
+                SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
 
-        requestFactory.setConnectTimeout(connectTimeout);
-        requestFactory.setReadTimeout(readTimeout);
+                requestFactory.setConnectTimeout(connectTimeout);
+                requestFactory.setReadTimeout(readTimeout);
 
-        return RestClient.builder()
-                .baseUrl(baseUrl)
-                .requestFactory(requestFactory)
-                .build();
-    }
+                return RestClient.builder()
+                                .baseUrl(baseUrl)
+                                .requestFactory(requestFactory)
+                                .build();
+        }
+
+        @Bean
+        public RestClient routeRestClient(
+                        @Value("${optimization.base-url}") String baseUrl,
+
+                        @Value("${optimization.connect-timeout}") Duration connectTimeout,
+
+                        @Value("${optimization.route-read-timeout}") Duration readTimeout) {
+
+                return buildClient(
+                                baseUrl,
+                                connectTimeout,
+                                readTimeout);
+        }
 }

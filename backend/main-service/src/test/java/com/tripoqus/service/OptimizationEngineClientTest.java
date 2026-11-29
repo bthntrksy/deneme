@@ -63,6 +63,7 @@ class OptimizationEngineClientTest {
 
                 client = new OptimizationEngineClientImpl(
                                 testClient,
+                                testClient,
                                 testClient);
         }
 
