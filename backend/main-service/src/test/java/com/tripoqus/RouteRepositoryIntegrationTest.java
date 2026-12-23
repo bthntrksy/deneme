@@ -1,18 +1,20 @@
 package com.tripoqus;
 
-import com.tripoqus.dto.request.CreateGroupRequest;
-import com.tripoqus.entity.*;
-import com.tripoqus.entity.enums.Currency;
-import com.tripoqus.entity.enums.HoursConfidence;
-import com.tripoqus.entity.enums.ItineraryStatus;
-import com.tripoqus.entity.enums.ItineraryStopNodeType;
-import com.tripoqus.entity.enums.RouteGenerationJobStatus;
-import com.tripoqus.entity.enums.VoteStatus;
-import com.tripoqus.entity.enums.VoteType;
-import com.tripoqus.repository.*;
-import com.tripoqus.service.GroupService;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
@@ -22,33 +24,58 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.LocalTime;
-import java.time.OffsetDateTime;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import com.tripoqus.dto.request.CreateGroupRequest;
+import com.tripoqus.entity.Group;
+import com.tripoqus.entity.Itinerary;
+import com.tripoqus.entity.ItineraryDay;
+import com.tripoqus.entity.ItineraryStop;
+import com.tripoqus.entity.Place;
+import com.tripoqus.entity.RouteGenerationJob;
+import com.tripoqus.entity.TempRouteCandidate;
+import com.tripoqus.entity.User;
+import com.tripoqus.entity.Vote;
+import com.tripoqus.entity.enums.Currency;
+import com.tripoqus.entity.enums.HoursConfidence;
+import com.tripoqus.entity.enums.ItineraryStatus;
+import com.tripoqus.entity.enums.ItineraryStopNodeType;
+import com.tripoqus.entity.enums.RouteGenerationJobStatus;
+import com.tripoqus.entity.enums.VoteStatus;
+import com.tripoqus.entity.enums.VoteType;
+import com.tripoqus.repository.ItineraryDayRepository;
+import com.tripoqus.repository.ItineraryRepository;
+import com.tripoqus.repository.ItineraryStopRepository;
+import com.tripoqus.repository.PlaceRepository;
+import com.tripoqus.repository.RouteGenerationJobRepository;
+import com.tripoqus.repository.TempRouteCandidateRepository;
+import com.tripoqus.service.GroupService;
 
-import static org.junit.jupiter.api.Assertions.*;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @Transactional
 class RouteRepositoryIntegrationTest {
 
-    private static final GeometryFactory GEOMETRY =
-            new GeometryFactory(new PrecisionModel(), 4326);
+    private static final GeometryFactory GEOMETRY = new GeometryFactory(new PrecisionModel(), 4326);
     private static final List<RouteGenerationJobStatus> ACTIVE_JOBS = List.of(
             RouteGenerationJobStatus.PENDING, RouteGenerationJobStatus.PROCESSING);
 
-    @PersistenceContext private EntityManager em;
-    @Autowired private GroupService groupService;
-    @Autowired private PlaceRepository places;
-    @Autowired private TempRouteCandidateRepository candidates;
-    @Autowired private RouteGenerationJobRepository jobs;
-    @Autowired private ItineraryRepository itineraries;
-    @Autowired private ItineraryDayRepository days;
-    @Autowired private ItineraryStopRepository stops;
+    @PersistenceContext
+    private EntityManager em;
+    @Autowired
+    private GroupService groupService;
+    @Autowired
+    private PlaceRepository places;
+    @Autowired
+    private TempRouteCandidateRepository candidates;
+    @Autowired
+    private RouteGenerationJobRepository jobs;
+    @Autowired
+    private ItineraryRepository itineraries;
+    @Autowired
+    private ItineraryDayRepository days;
+    @Autowired
+    private ItineraryStopRepository stops;
 
     @Test
     void placeShouldRoundTripGeographyAndJson() {
@@ -155,7 +182,7 @@ class RouteRepositoryIntegrationTest {
                 .orElseThrow();
         assertEquals(nextId, current.getId());
         assertEquals(ItineraryStatus.ACTIVE, current.getStatus());
-        assertArrayEquals(new Integer[]{1, 2}, current.getChangedDays());
+        assertArrayEquals(new Integer[] { 1, 2 }, current.getChangedDays());
         historic.setIsDeleted(true);
         historic.setDeletedAt(OffsetDateTime.now());
         itineraries.saveAndFlush(historic);
@@ -170,8 +197,8 @@ class RouteRepositoryIntegrationTest {
         ItineraryDay second = days.saveAndFlush(day(itinerary, 2));
         ItineraryDay first = day(itinerary, 1);
         first.setClusterCentroid(GEOMETRY.createPoint(new Coordinate(30.7056, 36.8841)));
-        first.setRoutePolyline(GEOMETRY.createLineString(new Coordinate[]{
-                new Coordinate(30.7133, 36.8969), new Coordinate(30.7056, 36.8841)}));
+        first.setRoutePolyline(GEOMETRY.createLineString(new Coordinate[] {
+                new Coordinate(30.7133, 36.8969), new Coordinate(30.7056, 36.8841) }));
         first.setEncodedPolyline("test-encoded-polyline");
         first = days.saveAndFlush(first);
         Place place = createPlace();
@@ -211,7 +238,7 @@ class RouteRepositoryIntegrationTest {
         vote.setVoteType(VoteType.ADD_PLACE);
         vote.setTargetPlace(target);
         vote.setInitiatedBy(group.getCreatedBy());
-        vote.setEligibleVoterIds(new UUID[]{group.getCreatedBy().getId()});
+        vote.setEligibleVoterIds(new UUID[] { group.getCreatedBy().getId() });
         vote.setTotalEligibleVoters(1);
         vote.setApproveCount(1);
         vote.setStatus(VoteStatus.APPROVED);
@@ -227,6 +254,25 @@ class RouteRepositoryIntegrationTest {
         em.clear();
         assertEquals(jobId, jobs.findBySourceVoteId(voteId).orElseThrow().getId());
         assertTrue(jobs.findBySourceVoteId(UUID.randomUUID()).isEmpty());
+
+        RouteGenerationJob existingJob = jobs.findBySourceVoteId(voteId)
+                .orElseThrow();
+
+        existingJob.setStatus(RouteGenerationJobStatus.FAILED);
+        existingJob.setStartedAt(OffsetDateTime.now());
+        existingJob.setCompletedAt(OffsetDateTime.now());
+        existingJob.setErrorMessage("Test failure");
+
+        jobs.saveAndFlush(existingJob);
+
+        RouteGenerationJob duplicateJob = job(existingJob.getGroup());
+
+        duplicateJob.setSourceVoteId(voteId);
+        duplicateJob.setTriggerReason("VOTE_APPROVED");
+
+        assertConstraint(
+                "uk_route_job_source_vote",
+                () -> jobs.saveAndFlush(duplicateJob));
     }
 
     private Group createGroup() {
@@ -278,7 +324,7 @@ class RouteRepositoryIntegrationTest {
         Itinerary i = new Itinerary();
         i.setGroup(group);
         i.setRouteVersion(version);
-        i.setChangedDays(new Integer[]{1, 2});
+        i.setChangedDays(new Integer[] { 1, 2 });
         return i;
     }
 
@@ -291,7 +337,7 @@ class RouteRepositoryIntegrationTest {
     }
 
     private ItineraryStop stop(ItineraryDay day, int order, ItineraryStopNodeType type,
-                               Place place, int arrival, int departure) {
+            Place place, int arrival, int departure) {
         ItineraryStop s = new ItineraryStop();
         s.setItineraryDay(day);
         s.setStopOrder(order);
@@ -307,6 +353,66 @@ class RouteRepositoryIntegrationTest {
         DataIntegrityViolationException error = assertThrows(DataIntegrityViolationException.class, write::run);
         assertTrue(error.getMostSpecificCause().getMessage().contains(name),
                 () -> "Expected constraint " + name + ", got: " + error.getMostSpecificCause().getMessage());
-        // PostgreSQL transaction is aborted after a constraint violation; no more queries in this test.
+        // PostgreSQL transaction is aborted after a constraint violation; no more
+        // queries in this test.
+    }
+
+    @Test
+    void jobShouldBeFoundForUpdate() {
+
+        Group group = createGroup();
+
+        RouteGenerationJob savedJob = jobs.saveAndFlush(job(group));
+
+        UUID jobId = savedJob.getId();
+
+        em.clear();
+
+        RouteGenerationJob lockedJob = jobs.findByIdForUpdate(jobId)
+                .orElseThrow();
+
+        assertEquals(jobId, lockedJob.getId());
+
+        assertEquals(
+                RouteGenerationJobStatus.PENDING,
+                lockedJob.getStatus());
+
+        assertTrue(
+                jobs.findByIdForUpdate(UUID.randomUUID())
+                        .isEmpty());
+    }
+
+    @Test
+    void pendingJobsShouldBeReturnedInCreationOrder() {
+
+        Group firstGroup = createGroup();
+        Group secondGroup = createGroup();
+
+        RouteGenerationJob firstJob = job(firstGroup);
+        firstJob.setCreatedAt(
+                OffsetDateTime.parse("2000-01-01T09:00:00Z"));
+
+        RouteGenerationJob secondJob = job(secondGroup);
+        secondJob.setCreatedAt(
+                OffsetDateTime.parse("2000-01-01T10:00:00Z"));
+
+        jobs.saveAndFlush(secondJob);
+        jobs.saveAndFlush(firstJob);
+
+        em.clear();
+
+        List<UUID> pendingIds = jobs.findTop10ByStatusOrderByCreatedAtAscIdAsc(
+                RouteGenerationJobStatus.PENDING)
+                .stream()
+                .map(RouteGenerationJob::getId)
+                .toList();
+
+        assertTrue(pendingIds.size() <= 10);
+
+        assertTrue(pendingIds.contains(firstJob.getId()));
+        assertTrue(pendingIds.contains(secondJob.getId()));
+
+        assertTrue(
+                pendingIds.indexOf(firstJob.getId()) < pendingIds.indexOf(secondJob.getId()));
     }
 }
