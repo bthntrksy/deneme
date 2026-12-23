@@ -1,6 +1,13 @@
 package com.tripoqus.entity;
 
+import java.math.BigDecimal;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
 import com.tripoqus.entity.enums.HoursConfidence;
+import com.tripoqus.entity.enums.ItineraryStopNodeType;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -15,18 +22,10 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
-import java.math.BigDecimal;
-import java.time.LocalTime;
-import java.time.OffsetDateTime;
-import java.util.UUID;
-
 @Entity
-@Table(
-    name = "temp_route_candidates",
-    uniqueConstraints = {
-        @UniqueConstraint(name = "uk_temp_route_candidates_group_place", columnNames = {"group_id", "place_id"})
-    }
-)
+@Table(name = "temp_route_candidates", uniqueConstraints = {
+        @UniqueConstraint(name = "uk_temp_route_candidates_group_place", columnNames = { "group_id", "place_id" })
+})
 public class TempRouteCandidate {
 
     @Id
@@ -72,6 +71,10 @@ public class TempRouteCandidate {
 
     @Column(name = "created_at", nullable = false, updatable = false, columnDefinition = "TIMESTAMPTZ DEFAULT NOW()")
     private OffsetDateTime createdAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "node_type", length = 30, nullable = false)
+    private ItineraryStopNodeType nodeType = ItineraryStopNodeType.ATTRACTION;
 
     public TempRouteCandidate() {
     }
@@ -194,5 +197,13 @@ public class TempRouteCandidate {
 
     public void setCreatedAt(OffsetDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public ItineraryStopNodeType getNodeType() {
+        return nodeType;
+    }
+
+    public void setNodeType(ItineraryStopNodeType nodeType) {
+        this.nodeType = nodeType;
     }
 }

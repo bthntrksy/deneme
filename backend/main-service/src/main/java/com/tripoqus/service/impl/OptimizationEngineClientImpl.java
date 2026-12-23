@@ -1,16 +1,16 @@
 package com.tripoqus.service.impl;
 
-import com.tripoqus.dto.internal.DayRecalculationRequest;
-import com.tripoqus.dto.internal.DiscoveryRequest;
-import com.tripoqus.dto.internal.DiscoveryResult;
-import com.tripoqus.dto.internal.MinTransferRequest;
-import com.tripoqus.dto.internal.MinTransferResult;
-import com.tripoqus.dto.internal.RoutePlanningRequest;
-import com.tripoqus.dto.internal.RoutePlanningResult;
-import com.tripoqus.dto.response.MinimumTransferResponse;
-import com.tripoqus.entity.enums.Currency;
-import com.tripoqus.entity.enums.ItineraryStopNodeType;
-import com.tripoqus.service.OptimizationEngineClient;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,17 +24,17 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Objects;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
+import com.tripoqus.dto.internal.DayRecalculationRequest;
+import com.tripoqus.dto.internal.DiscoveryRequest;
+import com.tripoqus.dto.internal.DiscoveryResult;
+import com.tripoqus.dto.internal.MinTransferRequest;
+import com.tripoqus.dto.internal.MinTransferResult;
+import com.tripoqus.dto.internal.RoutePlanningRequest;
+import com.tripoqus.dto.internal.RoutePlanningResult;
+import com.tripoqus.dto.response.MinimumTransferResponse;
+import com.tripoqus.entity.enums.Currency;
+import com.tripoqus.entity.enums.ItineraryStopNodeType;
+import com.tripoqus.service.OptimizationEngineClient;
 
 @Service
 public class OptimizationEngineClientImpl
@@ -43,17 +43,13 @@ public class OptimizationEngineClientImpl
     private static final Logger log = LoggerFactory.getLogger(
             OptimizationEngineClientImpl.class);
 
-    private static final String MIN_TRANSFER_PATH =
-            "/internal/v1/optimize/finance/min-transfer";
+    private static final String MIN_TRANSFER_PATH = "/internal/v1/optimize/finance/min-transfer";
 
-    private static final String DISCOVERY_PATH =
-            "/internal/v1/optimize/places/discover";
+    private static final String DISCOVERY_PATH = "/internal/v1/optimize/places/discover";
 
-    private static final String ROUTE_PLAN_PATH =
-            "/internal/v1/optimize/routes/plan";
+    private static final String ROUTE_PLAN_PATH = "/internal/v1/optimize/routes/plan";
 
-    private static final String RECALCULATE_DAY_PATH =
-            "/internal/v1/optimize/routes/recalculate-day";
+    private static final String RECALCULATE_DAY_PATH = "/internal/v1/optimize/routes/recalculate-day";
 
     private final RestClient restClient;
 
@@ -62,14 +58,11 @@ public class OptimizationEngineClientImpl
     private final RestClient routeRestClient;
 
     public OptimizationEngineClientImpl(
-            @Qualifier("optimizationRestClient")
-            RestClient restClient,
+            @Qualifier("optimizationRestClient") RestClient restClient,
 
-            @Qualifier("discoveryRestClient")
-            RestClient discoveryRestClient,
+            @Qualifier("discoveryRestClient") RestClient discoveryRestClient,
 
-            @Qualifier("routeRestClient")
-            RestClient routeRestClient) {
+            @Qualifier("routeRestClient") RestClient routeRestClient) {
 
         this.restClient = restClient;
         this.discoveryRestClient = discoveryRestClient;
@@ -103,15 +96,13 @@ public class OptimizationEngineClientImpl
                 restClient,
                 MIN_TRANSFER_PATH,
                 request,
-                MinTransferResult.class
-        );
+                MinTransferResult.class);
 
         return validateAndMap(
                 groupId,
                 currency,
                 netBalances,
-                result
-        );
+                result);
     }
 
     @Override
@@ -122,8 +113,7 @@ public class OptimizationEngineClientImpl
                 discoveryRestClient,
                 DISCOVERY_PATH,
                 request,
-                DiscoveryResult.class
-        );
+                DiscoveryResult.class);
 
         validateDiscoveryResult(request, result);
 
@@ -140,8 +130,7 @@ public class OptimizationEngineClientImpl
                 routeRestClient,
                 ROUTE_PLAN_PATH,
                 request,
-                RoutePlanningResult.class
-        );
+                RoutePlanningResult.class);
 
         validateRouteResult(request, result);
         validateResultBudget(request.maxBudgetPerPerson(), result);
@@ -153,7 +142,7 @@ public class OptimizationEngineClientImpl
     public RoutePlanningResult recalculateDay(DayRecalculationRequest request) {
         if (request == null || !isInRange(request.dayNumber(), 1, 14)
                 || (request.currentMinute() != null
-                    && !isInRange(request.currentMinute(), 0, 1440))
+                        && !isInRange(request.currentMinute(), 0, 1440))
                 || request.visitedStops() == null) {
             throw invalidRouteRequest();
         }
@@ -165,8 +154,7 @@ public class OptimizationEngineClientImpl
                 request.places(), request.mealWindows(), request.maxBudgetPerPerson());
         validateRouteRequest(common, true);
 
-        List<DayRecalculationRequest.VisitedStop> visited =
-                validateVisitedStops(request);
+        List<DayRecalculationRequest.VisitedStop> visited = validateVisitedStops(request);
         int earliest = request.dayStartMinute();
         if (!visited.isEmpty()) {
             earliest = Math.max(earliest,
@@ -251,38 +239,32 @@ public class OptimizationEngineClientImpl
             log.warn(
                     "Optimization engine connection failed at {}: {}",
                     path,
-                    ex.getClass().getSimpleName()
-            );
+                    ex.getClass().getSimpleName());
 
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
-                    "Optimization engine is unavailable"
-            );
+                    "Optimization engine is unavailable");
 
         } catch (RestClientResponseException ex) {
 
             log.warn(
                     "Optimization engine returned HTTP {} at {}",
                     ex.getStatusCode().value(),
-                    path
-            );
+                    path);
 
-            HttpStatus status =
-                    ex.getStatusCode().value() == 503
-                            ? HttpStatus.SERVICE_UNAVAILABLE
-                            : HttpStatus.BAD_GATEWAY;
+            HttpStatus status = ex.getStatusCode().value() == 503
+                    ? HttpStatus.SERVICE_UNAVAILABLE
+                    : HttpStatus.BAD_GATEWAY;
 
             throw new ResponseStatusException(
                     status,
-                    "Optimization engine request failed"
-            );
+                    "Optimization engine request failed");
 
         } catch (RestClientException ex) {
 
             log.warn(
                     "Unable to read optimization engine response at {}",
-                    path
-            );
+                    path);
 
             throw invalidResponse();
         }
@@ -386,18 +368,6 @@ public class OptimizationEngineClientImpl
             throw invalidResponse();
         }
 
-        if (result.places().isEmpty()) {
-
-            log.warn(
-                    "Optimization engine returned no discovery candidates"
-            );
-
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_GATEWAY,
-                    "No usable discovery candidates returned"
-            );
-        }
-
         Set<String> placeIds = new HashSet<>();
 
         for (var place : result.places()) {
@@ -462,15 +432,13 @@ public class OptimizationEngineClientImpl
             }
         }
 
-
         if (request == null
                 || request.days() < 1
                 || request.days() > 14) {
 
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Trip duration must be between 1 and 14 days"
-            );
+                    "Trip duration must be between 1 and 14 days");
         }
 
         if (request.dayStartMinute() < 0
@@ -485,8 +453,7 @@ public class OptimizationEngineClientImpl
 
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Unsupported transport mode"
-            );
+                    "Unsupported transport mode");
         }
 
         var accommodation = request.accommodation();
@@ -550,14 +517,12 @@ public class OptimizationEngineClientImpl
 
         var sortedMeals = mealWindows.stream()
                 .sorted(java.util.Comparator.comparingInt(
-                        RoutePlanningRequest.MealWindow::startMinute
-                ))
+                        RoutePlanningRequest.MealWindow::startMinute))
                 .toList();
 
         for (int i = 1; i < sortedMeals.size(); i++) {
 
-            if (sortedMeals.get(i).startMinute()
-                    < sortedMeals.get(i - 1).endMinute()) {
+            if (sortedMeals.get(i).startMinute() < sortedMeals.get(i - 1).endMinute()) {
 
                 throw invalidRouteRequest();
             }
@@ -636,9 +601,8 @@ public class OptimizationEngineClientImpl
         }
 
         for (var candidate : candidates.values()) {
-            boolean mustBeAccountedFor =
-                    candidate.nodeType() == ItineraryStopNodeType.ATTRACTION
-                            || request.mealWindows().isEmpty();
+            boolean mustBeAccountedFor = candidate.nodeType() == ItineraryStopNodeType.ATTRACTION
+                    || request.mealWindows().isEmpty();
 
             if (mustBeAccountedFor
                     && !scheduledPlaceIds.contains(candidate.placeId())
@@ -653,7 +617,7 @@ public class OptimizationEngineClientImpl
                     || !isInRange(warning.day(), firstDay, firstDay + request.days() - 1)
                     || isBlank(warning.message())
                     || (warning.placeId() != null
-                        && !candidates.containsKey(warning.placeId()))) {
+                            && !candidates.containsKey(warning.placeId()))) {
                 throw invalidResponse();
             }
         }
@@ -703,8 +667,8 @@ public class OptimizationEngineClientImpl
 
             if (stop.timeWindowStartMinute() != null
                     && (!isInRange(stop.timeWindowStartMinute(), 0, 1440)
-                        || !isInRange(stop.timeWindowEndMinute(), 0, 1440)
-                        || stop.timeWindowStartMinute() > stop.timeWindowEndMinute())) {
+                            || !isInRange(stop.timeWindowEndMinute(), 0, 1440)
+                            || stop.timeWindowStartMinute() > stop.timeWindowEndMinute())) {
                 throw invalidResponse();
             }
 
@@ -769,7 +733,7 @@ public class OptimizationEngineClientImpl
 
         if (day.clusterCentroid() != null
                 && (!isInRange(day.clusterCentroid().lat(), -90, 90)
-                    || !isInRange(day.clusterCentroid().lng(), -180, 180))) {
+                        || !isInRange(day.clusterCentroid().lng(), -180, 180))) {
             throw invalidResponse();
         }
 
@@ -778,7 +742,7 @@ public class OptimizationEngineClientImpl
                 .anyMatch(stop -> stop.placeId() != null && !stop.isVisited());
         if ((hasNewPlace && day.distanceSource() == null)
                 || (hasPlace && (day.polylineSource() == null
-                    || isBlank(day.encodedPolyline())))) {
+                        || isBlank(day.encodedPolyline())))) {
             throw invalidResponse();
         }
 
@@ -852,11 +816,12 @@ public class OptimizationEngineClientImpl
 
         return new ResponseStatusException(
                 HttpStatus.BAD_GATEWAY,
-                "Invalid optimization engine response"
-        );
+                "Invalid optimization engine response");
     }
 
-    /** Defense in depth: Python must never publish a plan over its estimated cap. */
+    /**
+     * Defense in depth: Python must never publish a plan over its estimated cap.
+     */
     private void validateResultBudget(BigDecimal cap, RoutePlanningResult result) {
         if (cap == null) {
             return;
@@ -874,7 +839,6 @@ public class OptimizationEngineClientImpl
 
         return new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
-                "Invalid route planning request"
-        );
+                "Invalid route planning request");
     }
 }

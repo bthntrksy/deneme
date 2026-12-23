@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -26,6 +27,11 @@ import com.tripoqus.service.RouteJobService;
 import com.tripoqus.service.RouteJobTransactionService;
 
 @Component
+@ConditionalOnProperty(
+        name = "tripoqus.route.jobs.enabled",
+        havingValue = "true",
+        matchIfMissing = true
+)
 public class RouteJobDispatcher {
 
     private static final Logger log =

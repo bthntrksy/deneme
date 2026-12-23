@@ -1,31 +1,33 @@
 
 package com.tripoqus.service;
 
+import java.math.BigDecimal;
+import java.net.SocketTimeoutException;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
+
 import com.tripoqus.dto.internal.DiscoveryRequest;
 import com.tripoqus.entity.enums.Currency;
 import com.tripoqus.entity.enums.HoursConfidence;
 import com.tripoqus.entity.enums.ItineraryStopNodeType;
 import com.tripoqus.service.impl.OptimizationEngineClientImpl;
-
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-
-import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-
-import org.springframework.test.web.client.MockRestServiceServer;
-
-import org.springframework.web.client.RestClient;
-import org.springframework.web.server.ResponseStatusException;
-
-import java.math.BigDecimal;
-import java.net.SocketTimeoutException;
-import java.util.List;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
 class PlaceDiscoveryClientTest {
 
@@ -142,13 +144,50 @@ class PlaceDiscoveryClientTest {
         }
 
         @Test
-        void shouldRejectEmptyDiscoveryResult() {
+        void shouldAcceptEmptyDiscoveryResult() {
 
                 respondWith("""
                                 {
                                     "city": "Antalya",
                                     "places": [],
                                     "strategy_used": "heuristic_fallback"
+                                }
+                                """);
+
+                var result = client.discoverPlaces(discoveryRequest);
+
+                assertNotNull(result.places());
+                assertTrue(result.places().isEmpty());
+
+                assertEquals(
+                                "heuristic_fallback",
+                                result.strategyUsed());
+
+                server.verify();
+        }
+
+        @Test
+        void shouldRejectNullDiscoveryPlaces() {
+
+                respondWith("""
+                                {
+                                    "city": "Antalya",
+                                    "places": null,
+                                    "strategy_used": "heuristic_fallback"
+                                }
+                                """);
+
+                assertClientFailure(HttpStatus.BAD_GATEWAY);
+        }
+
+        @Test
+        void shouldRejectInvalidDiscoveryStrategy() {
+
+                respondWith("""
+                                {
+                                    "city": "Antalya",
+                                    "places": [],
+                                    "strategy_used": "unknown"
                                 }
                                 """);
 
