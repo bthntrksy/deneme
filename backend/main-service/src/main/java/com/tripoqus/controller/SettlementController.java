@@ -19,10 +19,13 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 
 import java.math.BigDecimal;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -66,10 +69,21 @@ public class SettlementController {
     public ResponseEntity<SettlementPaymentResponse> createPayment(
         @AuthenticationPrincipal Jwt jwt,
         @PathVariable UUID groupId,
+        @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKeyHeader,
         @Valid @RequestBody CreateSettlementPaymentRequest request
     ) {
         UUID actorUserId = UUID.fromString(jwt.getSubject());
-        SettlementPaymentResponse response = settlementService.createPayment(actorUserId, groupId, request);
+        String resolvedIdempotencyKey = (idempotencyKeyHeader != null && !idempotencyKeyHeader.isBlank())
+            ? idempotencyKeyHeader.trim()
+            : request.idempotencyKey();
+        CreateSettlementPaymentRequest effectiveRequest = new CreateSettlementPaymentRequest(
+            request.toUserId(),
+            request.amount(),
+            request.currency(),
+            resolvedIdempotencyKey,
+            request.note()
+        );
+        SettlementPaymentResponse response = settlementService.createPayment(actorUserId, groupId, effectiveRequest);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
@@ -97,11 +111,12 @@ public class SettlementController {
     }
 
     @GetMapping("/ledger")
-    public ResponseEntity<List<FinancialLedgerEntryResponse>> getGroupLedger(
+    public ResponseEntity<Page<FinancialLedgerEntryResponse>> getGroupLedger(
         @AuthenticationPrincipal Jwt jwt,
-        @PathVariable UUID groupId
+        @PathVariable UUID groupId,
+        @PageableDefault(size = 20) Pageable pageable
     ) {
         UUID actorUserId = UUID.fromString(jwt.getSubject());
-        return ResponseEntity.ok(settlementService.getGroupLedger(actorUserId, groupId));
+        return ResponseEntity.ok(settlementService.getGroupLedger(actorUserId, groupId, pageable));
     }
 }

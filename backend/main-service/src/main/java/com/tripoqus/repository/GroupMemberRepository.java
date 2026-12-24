@@ -6,6 +6,8 @@ import com.tripoqus.entity.enums.GroupMemberStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.data.jpa.repository.Lock;
+import jakarta.persistence.LockModeType;
 
 import java.util.Collection;
 import java.util.List;
@@ -62,6 +64,18 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, UUID> 
           AND gm.user.id = :userId
         """)
     Optional<GroupMember> findByGroupIdAndUserId(
+        @Param("groupId") UUID groupId,
+        @Param("userId") UUID userId
+    );
+    
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        SELECT gm
+        FROM GroupMember gm
+        WHERE gm.group.id = :groupId
+          AND gm.user.id = :userId
+        """)
+    Optional<GroupMember> findByGroupIdAndUserIdForUpdate(
         @Param("groupId") UUID groupId,
         @Param("userId") UUID userId
     );

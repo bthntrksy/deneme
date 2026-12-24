@@ -23,6 +23,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -248,6 +250,22 @@ public class SettlementServiceImpl implements SettlementService {
         return entries.stream()
             .map(this::toLedgerResponse)
             .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<FinancialLedgerEntryResponse> getGroupLedger(UUID actorUserId, UUID groupId, Pageable pageable) {
+        if (actorUserId == null || groupId == null || pageable == null) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Actor user ID, group ID and pageable are required"
+            );
+        }
+
+        groupAccessService.requireActiveMember(groupId, actorUserId);
+
+        return financialLedgerEntryRepository.findAllByGroupIdWithUser(groupId, pageable)
+            .map(this::toLedgerResponse);
     }
 
     private void validateCreateRequest(UUID actorUserId, UUID groupId, CreateSettlementPaymentRequest request) {

@@ -46,7 +46,6 @@ public class GroupPreferenceServiceImpl implements GroupPreferenceService {
 
     private static final List<TransportMode> TRANSPORT_TIE_BREAK_ORDER = List.of(
         TransportMode.WALKING,
-        TransportMode.PUBLIC_TRANSIT,
         TransportMode.DRIVING
     );
 
@@ -71,7 +70,7 @@ public class GroupPreferenceServiceImpl implements GroupPreferenceService {
 
         groupAccessService.requireActiveMember(groupId, actorUserId);
 
-        GroupMember member = groupMemberRepository.findByGroupIdAndUserId(groupId, actorUserId)
+        GroupMember member = groupMemberRepository.findByGroupIdAndUserIdForUpdate(groupId, actorUserId)
             .filter(gm -> gm.getStatus() == GroupMemberStatus.ACTIVE)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Active group membership not found"));
 
@@ -163,6 +162,16 @@ public class GroupPreferenceServiceImpl implements GroupPreferenceService {
         }
         if (request.preferredTransport() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Preferred transport is required");
+        }
+        if (request.preferredTransport() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Preferred transport is required");
+        }
+        if (request.preferredTransport() != TransportMode.WALKING
+            && request.preferredTransport() != TransportMode.DRIVING) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Only WALKING and DRIVING transport modes are supported in MVP"
+            );
         }
 
         if (request.tags() != null) {

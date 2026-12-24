@@ -3,7 +3,6 @@ package com.tripoqus.dto.request;
 import com.tripoqus.entity.enums.Currency;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
@@ -22,7 +21,6 @@ public record CreateSettlementPaymentRequest(
     @NotNull(message = "Currency is required")
     Currency currency,
 
-    @NotBlank(message = "Idempotency key is required")
     @Size(max = 128, message = "Idempotency key must be at most 128 characters")
     String idempotencyKey,
 

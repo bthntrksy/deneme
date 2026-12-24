@@ -4,6 +4,8 @@ import com.tripoqus.entity.FinancialLedgerEntry;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -52,6 +54,25 @@ public interface FinancialLedgerEntryRepository extends JpaRepository<FinancialL
         ORDER BY fle.createdAt ASC, fle.id ASC
         """)
     List<FinancialLedgerEntry> findAllByGroupIdWithUser(@Param("groupId") UUID groupId);
+
+    @Query(
+        value = """
+            SELECT fle
+            FROM FinancialLedgerEntry fle
+            JOIN FETCH fle.user
+            WHERE fle.group.id = :groupId
+            ORDER BY fle.createdAt ASC, fle.id ASC
+            """,
+        countQuery = """
+            SELECT COUNT(fle)
+            FROM FinancialLedgerEntry fle
+            WHERE fle.group.id = :groupId
+            """
+    )
+    Page<FinancialLedgerEntry> findAllByGroupIdWithUser(
+        @Param("groupId") UUID groupId,
+        Pageable pageable
+    );
 
     boolean existsBySourcePaymentId(UUID sourcePaymentId);
 }

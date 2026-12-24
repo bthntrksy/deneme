@@ -81,7 +81,7 @@ class GroupServiceTest {
             null,
             null,
             LocalDate.of(2026, 9, 2),
-            LocalDate.of(2026, 9, 17),
+            LocalDate.of(2026, 9, 15),
             LocalTime.of(9, 30),
             LocalTime.of(21, 30),
             "Europe/Madrid",
@@ -146,6 +146,34 @@ class GroupServiceTest {
             null,
             LocalDate.of(2026, 10, 10),
             LocalDate.of(2026, 10, 5),
+            null,
+            null,
+            "Europe/Istanbul",
+            Currency.TRY,
+            10
+        );
+
+        ResponseStatusException ex = assertThrows(
+            ResponseStatusException.class,
+            () -> groupService.createGroup(UUID.randomUUID(), request)
+        );
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(groupRepository, groupMemberRepository);
+    }
+    
+    @Test
+    void createGroupShouldRejectTripDurationExceeding14Days() {
+        CreateGroupRequest request = new CreateGroupRequest(
+            "Too Long Trip",
+            null,
+            "Ankara",
+            39.9334,
+            32.8597,
+            null,
+            null,
+            null,
+            LocalDate.of(2026, 10, 1),
+            LocalDate.of(2026, 10, 15),
             null,
             null,
             "Europe/Istanbul",

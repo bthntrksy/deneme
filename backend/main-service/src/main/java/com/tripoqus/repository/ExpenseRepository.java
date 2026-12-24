@@ -7,6 +7,8 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 import java.util.List;
 import java.util.Optional;
@@ -25,6 +27,29 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
         ORDER BY e.expenseDate DESC, e.createdAt DESC
         """)
     List<Expense> findAllByGroupIdWithUsers(@Param("groupId") UUID groupId);
+
+    @Query(
+        value = """
+            SELECT e
+            FROM Expense e
+            JOIN FETCH e.paidByUser
+            JOIN FETCH e.createdByUser
+            LEFT JOIN FETCH e.cancelledByUser
+            WHERE e.group.id = :groupId
+              AND e.isDeleted = false
+            ORDER BY e.expenseDate DESC, e.createdAt DESC
+            """,
+        countQuery = """
+            SELECT COUNT(e)
+            FROM Expense e
+            WHERE e.group.id = :groupId
+              AND e.isDeleted = false
+            """
+    )
+    Page<Expense> findAllByGroupIdWithUsers(
+        @Param("groupId") UUID groupId,
+        Pageable pageable
+    );
 
     @Query("""
         SELECT e

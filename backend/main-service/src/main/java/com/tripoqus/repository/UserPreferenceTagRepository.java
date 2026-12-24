@@ -16,7 +16,7 @@ public interface UserPreferenceTagRepository extends JpaRepository<UserPreferenc
 
     List<UserPreferenceTag> findAllByGroupMemberIdIn(Collection<UUID> groupMemberIds);
 
-    @Modifying
+    @Modifying(flushAutomatically = true)
     @Query("DELETE FROM UserPreferenceTag t WHERE t.groupMember.id = :groupMemberId")
     void deleteAllByGroupMemberId(@Param("groupMemberId") UUID groupMemberId);
 }

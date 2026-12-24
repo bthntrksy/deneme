@@ -25,6 +25,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -542,6 +546,49 @@ class SettlementServiceTest {
         ResponseStatusException ex = assertThrows(
             ResponseStatusException.class,
             () -> settlementService.getGroupLedger(outsiderId, groupId)
+        );
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+    }
+
+    @Test
+    void getGroupLedgerWithPageableShouldReturnPagedEntriesForActiveMemberAndRejectOutsider() {
+        UUID groupId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID outsiderId = UUID.randomUUID();
+        Pageable pageable = PageRequest.of(0, 1);
+
+        Group group = buildGroup(groupId, Currency.TRY);
+        User member = buildUser(memberId, "User A");
+
+        FinancialLedgerEntry entry = new FinancialLedgerEntry();
+        entry.setId(UUID.randomUUID());
+        entry.setGroup(group);
+        entry.setUser(member);
+        entry.setEntryType(FinancialLedgerEntryType.SETTLEMENT_SENT);
+        entry.setDirection("CREDIT");
+        entry.setAmount(new BigDecimal("300.00"));
+        entry.setCurrency(Currency.TRY);
+        entry.setDescription("Settlement sent");
+        entry.setCreatedAt(OffsetDateTime.now());
+
+        when(groupMemberRepository.existsActiveMembership(groupId, memberId, GroupMemberStatus.ACTIVE))
+            .thenReturn(true);
+        when(financialLedgerEntryRepository.findAllByGroupIdWithUser(groupId, pageable))
+            .thenReturn(new PageImpl<>(List.of(entry), pageable, 2));
+
+        Page<FinancialLedgerEntryResponse> page = settlementService.getGroupLedger(memberId, groupId, pageable);
+        assertEquals(2, page.getTotalElements());
+        assertEquals(2, page.getTotalPages());
+        assertEquals(1, page.getContent().size());
+        assertEquals("CREDIT", page.getContent().get(0).direction());
+        assertEquals(FinancialLedgerEntryType.SETTLEMENT_SENT, page.getContent().get(0).entryType());
+
+        when(groupMemberRepository.existsActiveMembership(groupId, outsiderId, GroupMemberStatus.ACTIVE))
+            .thenReturn(false);
+
+        ResponseStatusException ex = assertThrows(
+            ResponseStatusException.class,
+            () -> settlementService.getGroupLedger(outsiderId, groupId, pageable)
         );
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
     }

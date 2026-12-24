@@ -26,6 +26,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -295,6 +299,32 @@ class ExpenseServiceTest {
         assertEquals(1, responses.size());
         assertEquals(expense.getId(), responses.get(0).id());
         assertEquals(1, responses.get(0).splits().size());
+    }
+
+    @Test
+    void getGroupExpensesWithPageableShouldReturnPagedExpensesWithSplits() {
+        UUID groupId = UUID.randomUUID();
+        UUID userAId = UUID.randomUUID();
+        Group group = buildGroup(groupId, Currency.TRY);
+        User userA = buildUser(userAId, "User A");
+        Expense expense = buildExpense(group, userA, "Market", new BigDecimal("120.00"), Currency.TRY, false);
+        ExpenseSplit split = buildSplit(expense, userA, new BigDecimal("120.00"));
+        Pageable pageable = PageRequest.of(0, 1);
+
+        when(groupMemberRepository.existsActiveMembership(groupId, userAId, GroupMemberStatus.ACTIVE))
+            .thenReturn(true);
+        when(expenseRepository.findAllByGroupIdWithUsers(groupId, pageable))
+            .thenReturn(new PageImpl<>(List.of(expense), pageable, 2));
+        when(expenseSplitRepository.findAllByExpenseIdInWithUser(List.of(expense.getId())))
+            .thenReturn(List.of(split));
+
+        Page<ExpenseResponse> page = expenseService.getGroupExpenses(userAId, groupId, pageable);
+
+        assertEquals(2, page.getTotalElements());
+        assertEquals(2, page.getTotalPages());
+        assertEquals(1, page.getContent().size());
+        assertEquals(expense.getId(), page.getContent().get(0).id());
+        assertEquals(1, page.getContent().get(0).splits().size());
     }
 
     @Test

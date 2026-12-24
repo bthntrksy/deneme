@@ -12,8 +12,13 @@ import com.tripoqus.service.MinimumTransferService;
 import com.tripoqus.service.SettlementService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -29,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -175,6 +181,95 @@ class SettlementControllerTest {
     }
 
     @Test
+    void createPaymentShouldUseIdempotencyKeyHeaderWhenBodyKeyIsMissing() throws Exception {
+        UUID actorUserId = UUID.randomUUID();
+        UUID recipientId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID paymentId = UUID.randomUUID();
+
+        SettlementPaymentResponse response = buildPaymentResponse(
+            paymentId,
+            groupId,
+            actorUserId,
+            recipientId,
+            SettlementPaymentStatus.PENDING,
+            null,
+            null,
+            null
+        );
+
+        when(settlementService.createPayment(eq(actorUserId), eq(groupId), any(CreateSettlementPaymentRequest.class)))
+            .thenReturn(response);
+
+        String requestBody = """
+            {
+              "toUserId": "%s",
+              "amount": 300.00,
+              "currency": "TRY",
+              "note": "Header ile gönderildi"
+            }
+            """.formatted(recipientId);
+
+        mockMvc.perform(post("/api/v1/groups/{groupId}/settlements/payments", groupId)
+                .with(jwt().jwt(j -> j.subject(actorUserId.toString())))
+                .header("Idempotency-Key", "  header-idem-key-123  ")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(requestBody))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.id").value(paymentId.toString()));
+
+        ArgumentCaptor<CreateSettlementPaymentRequest> captor =
+            ArgumentCaptor.forClass(CreateSettlementPaymentRequest.class);
+        verify(settlementService).createPayment(eq(actorUserId), eq(groupId), captor.capture());
+        assertEquals("header-idem-key-123", captor.getValue().idempotencyKey());
+    }
+
+    @Test
+    void createPaymentShouldPreferIdempotencyKeyHeaderOverBodyKey() throws Exception {
+        UUID actorUserId = UUID.randomUUID();
+        UUID recipientId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID paymentId = UUID.randomUUID();
+
+        SettlementPaymentResponse response = buildPaymentResponse(
+            paymentId,
+            groupId,
+            actorUserId,
+            recipientId,
+            SettlementPaymentStatus.PENDING,
+            null,
+            null,
+            null
+        );
+
+        when(settlementService.createPayment(eq(actorUserId), eq(groupId), any(CreateSettlementPaymentRequest.class)))
+            .thenReturn(response);
+
+        String requestBody = """
+            {
+              "toUserId": "%s",
+              "amount": 300.00,
+              "currency": "TRY",
+              "idempotencyKey": "body-idem-key-999",
+              "note": "Header öncelik testi"
+            }
+            """.formatted(recipientId);
+
+        mockMvc.perform(post("/api/v1/groups/{groupId}/settlements/payments", groupId)
+                .with(jwt().jwt(j -> j.subject(actorUserId.toString())))
+                .header("Idempotency-Key", "header-priority-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(requestBody))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.id").value(paymentId.toString()));
+
+        ArgumentCaptor<CreateSettlementPaymentRequest> captor =
+            ArgumentCaptor.forClass(CreateSettlementPaymentRequest.class);
+        verify(settlementService).createPayment(eq(actorUserId), eq(groupId), captor.capture());
+        assertEquals("header-priority-key", captor.getValue().idempotencyKey());
+    }
+
+    @Test
     void createPaymentShouldReturnBadRequestWhenPayloadIsInvalid() throws Exception {
         UUID actorUserId = UUID.randomUUID();
         UUID groupId = UUID.randomUUID();
@@ -298,17 +393,19 @@ class SettlementControllerTest {
             OffsetDateTime.now()
         );
 
-        when(settlementService.getGroupLedger(actorUserId, groupId)).thenReturn(List.of(entry));
+        Page<FinancialLedgerEntryResponse> page = new PageImpl<>(List.of(entry), PageRequest.of(0, 20), 1);
+        when(settlementService.getGroupLedger(eq(actorUserId), eq(groupId), any(Pageable.class)))
+            .thenReturn(page);
 
         mockMvc.perform(get("/api/v1/groups/{groupId}/settlements/ledger", groupId)
                 .with(jwt().jwt(j -> j.subject(actorUserId.toString()))))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$[0].id").value(entryId.toString()))
-            .andExpect(jsonPath("$[0].entryType").value("SETTLEMENT_SENT"))
-            .andExpect(jsonPath("$[0].direction").value("CREDIT"))
-            .andExpect(jsonPath("$[0].amount").value(300.00));
+            .andExpect(jsonPath("$.content[0].id").value(entryId.toString()))
+            .andExpect(jsonPath("$.content[0].entryType").value("SETTLEMENT_SENT"))
+            .andExpect(jsonPath("$.content[0].direction").value("CREDIT"))
+            .andExpect(jsonPath("$.content[0].amount").value(300.00));
 
-        verify(settlementService).getGroupLedger(actorUserId, groupId);
+        verify(settlementService).getGroupLedger(eq(actorUserId), eq(groupId), any(Pageable.class));
     }
 
     private SettlementPaymentResponse buildPaymentResponse(

@@ -187,8 +187,14 @@ class ExpenseAndLedgerIntegrationTest {
         entityManager.flush();
         entityManager.clear();
 
+        ResponseStatusException unauthorizedCancelEx = assertThrows(
+            ResponseStatusException.class,
+            () -> expenseService.cancelExpense(userB.getId(), group.id(), created.id(), "Yetkisiz iptal")
+        );
+        assertEquals(HttpStatus.FORBIDDEN, unauthorizedCancelEx.getStatusCode());
+
         ExpenseResponse cancelled = expenseService.cancelExpense(
-            userB.getId(),
+            userA.getId(),
             group.id(),
             created.id(),
             "Yanlış girildi"
@@ -198,7 +204,7 @@ class ExpenseAndLedgerIntegrationTest {
 
         assertEquals(ExpenseStatus.CANCELLED, cancelled.status());
         assertNotNull(cancelled.cancelledAt());
-        assertEquals(userB.getId(), cancelled.cancelledByUserId());
+        assertEquals(userA.getId(), cancelled.cancelledByUserId());
         assertEquals("Yanlış girildi", cancelled.cancellationReason());
         assertTrue(cancelled.splits().stream().noneMatch(s -> Boolean.TRUE.equals(s.isActive())));
 

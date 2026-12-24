@@ -23,6 +23,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import java.time.temporal.ChronoUnit;
 
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -38,6 +39,7 @@ public class GroupServiceImpl implements GroupService {
     private static final LocalTime DEFAULT_DAILY_START_TIME = LocalTime.of(9, 0, 0);
     private static final LocalTime DEFAULT_DAILY_END_TIME = LocalTime.of(21, 0, 0);
     private static final int DEFAULT_MAX_MEMBERS = 15;
+    private static final long MAX_TRIP_DAYS = 14;
     private static final int MIN_MEMBERS = 2;
     private static final int MAX_MEMBERS = 15;
 
@@ -197,6 +199,13 @@ public class GroupServiceImpl implements GroupService {
         }
         if (request.endDate().isBefore(request.startDate())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "End date cannot be before start date");
+        }
+        
+        long tripDays = ChronoUnit.DAYS.between(request.startDate(), request.endDate()) + 1;
+        if (tripDays > MAX_TRIP_DAYS) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Trip duration must be at most " + MAX_TRIP_DAYS + " days");
         }
 
         LocalTime dailyStartTime = request.dailyStartTime() != null

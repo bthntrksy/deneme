@@ -12,6 +12,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -158,15 +162,17 @@ class ExpenseControllerTest {
             null
         );
 
-        when(expenseService.getGroupExpenses(actorUserId, groupId)).thenReturn(List.of(response));
+        Page<ExpenseResponse> page = new PageImpl<>(List.of(response), PageRequest.of(0, 20), 1);
+        when(expenseService.getGroupExpenses(eq(actorUserId), eq(groupId), any(Pageable.class)))
+            .thenReturn(page);
 
         mockMvc.perform(get("/api/v1/groups/{groupId}/expenses", groupId)
                 .with(jwt().jwt(j -> j.subject(actorUserId.toString()))))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$[0].id").value(expenseId.toString()))
-            .andExpect(jsonPath("$[0].title").value("Akşam Yemeği"));
+            .andExpect(jsonPath("$.content[0].id").value(expenseId.toString()))
+            .andExpect(jsonPath("$.content[0].title").value("Akşam Yemeği"));
 
-        verify(expenseService).getGroupExpenses(actorUserId, groupId);
+        verify(expenseService).getGroupExpenses(eq(actorUserId), eq(groupId), any(Pageable.class));
     }
 
     @Test

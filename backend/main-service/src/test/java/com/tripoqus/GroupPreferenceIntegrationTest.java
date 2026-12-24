@@ -70,7 +70,7 @@ class GroupPreferenceIntegrationTest {
             new UpdatePreferencesRequest(
                 new BigDecimal("1200.00"),
                 PreferredPace.RELAXED,
-                TransportMode.PUBLIC_TRANSIT,
+                TransportMode.WALKING,
                 List.of(
                     new UpdatePreferencesRequest.TagPreference("Museum", new BigDecimal("4.00")),
                     new UpdatePreferencesRequest.TagPreference("Historic", new BigDecimal("3.00"))
@@ -84,7 +84,7 @@ class GroupPreferenceIntegrationTest {
             .orElseThrow();
         assertEquals(0, new BigDecimal("1200.00").compareTo(member.getMaxBudget()));
         assertEquals(PreferredPace.RELAXED, member.getPreferredPace());
-        assertEquals(TransportMode.PUBLIC_TRANSIT, member.getPreferredTransport());
+        assertEquals(TransportMode.WALKING, member.getPreferredTransport());
 
         List<UserPreferenceTag> firstTags = userPreferenceTagRepository.findAllByGroupMemberId(member.getId());
         assertEquals(2, firstTags.size());
@@ -168,7 +168,7 @@ class GroupPreferenceIntegrationTest {
             new UpdatePreferencesRequest(
                 new BigDecimal("3000.00"),
                 PreferredPace.FAST_PACED,
-                TransportMode.PUBLIC_TRANSIT,
+                TransportMode.DRIVING,
                 List.of(
                     new UpdatePreferencesRequest.TagPreference("gastronomy", new BigDecimal("3.00"))
                 )

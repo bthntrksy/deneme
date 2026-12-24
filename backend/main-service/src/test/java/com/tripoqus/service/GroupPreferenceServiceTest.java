@@ -62,7 +62,7 @@ class GroupPreferenceServiceTest {
 
         when(groupMemberRepository.existsActiveMembership(groupId, userId, GroupMemberStatus.ACTIVE))
             .thenReturn(true);
-        when(groupMemberRepository.findByGroupIdAndUserId(groupId, userId))
+        when(groupMemberRepository.findByGroupIdAndUserIdForUpdate(groupId, userId))
             .thenReturn(Optional.of(member));
         when(groupMemberRepository.save(any(GroupMember.class)))
             .thenAnswer(invocation -> invocation.getArgument(0));
@@ -70,7 +70,7 @@ class GroupPreferenceServiceTest {
         UpdatePreferencesRequest request = new UpdatePreferencesRequest(
             new BigDecimal("1500.00"),
             PreferredPace.FAST_PACED,
-            TransportMode.PUBLIC_TRANSIT,
+            TransportMode.DRIVING,
             List.of(
                 new UpdatePreferencesRequest.TagPreference("  Museum ", new BigDecimal("4.50")),
                 new UpdatePreferencesRequest.TagPreference("GASTRONOMY", null)
@@ -81,7 +81,7 @@ class GroupPreferenceServiceTest {
 
         assertEquals(0, new BigDecimal("1500.00").compareTo(member.getMaxBudget()));
         assertEquals(PreferredPace.FAST_PACED, member.getPreferredPace());
-        assertEquals(TransportMode.PUBLIC_TRANSIT, member.getPreferredTransport());
+        assertEquals(TransportMode.DRIVING, member.getPreferredTransport());
 
         verify(userPreferenceTagRepository).deleteAllByGroupMemberId(memberId);
 
@@ -188,6 +188,27 @@ class GroupPreferenceServiceTest {
     }
 
     @Test
+    void updatePreferencesShouldRejectPublicTransitInMvp() {
+        UUID groupId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+
+        UpdatePreferencesRequest request = new UpdatePreferencesRequest(
+            new BigDecimal("1000.00"),
+            PreferredPace.MODERATE,
+            TransportMode.PUBLIC_TRANSIT,
+            List.of()
+        );
+
+        ResponseStatusException ex = assertThrows(
+            ResponseStatusException.class,
+            () -> groupPreferenceService.updatePreferences(userId, groupId, request)
+        );
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(groupMemberRepository, userPreferenceTagRepository);
+    }
+
+    @Test
     void getGroupPreferenceSummaryShouldAggregateBudgetsInterestScoresAndMajorityPreferences() {
         UUID groupId = UUID.randomUUID();
         UUID actorUserId = UUID.randomUUID();
@@ -196,19 +217,19 @@ class GroupPreferenceServiceTest {
             UUID.randomUUID(),
             new BigDecimal("1000.00"),
             PreferredPace.RELAXED,
-            TransportMode.PUBLIC_TRANSIT
+            TransportMode.DRIVING
         );
         GroupMember memberB = buildActiveMember(
             UUID.randomUUID(),
             new BigDecimal("2000.00"),
             PreferredPace.RELAXED,
-            TransportMode.PUBLIC_TRANSIT
+            TransportMode.DRIVING
         );
         GroupMember memberC = buildActiveMember(
             UUID.randomUUID(),
             null,
             PreferredPace.FAST_PACED,
-            TransportMode.DRIVING
+            TransportMode.WALKING
         );
 
         List<GroupMember> activeMembers = List.of(memberA, memberB, memberC);
@@ -235,7 +256,7 @@ class GroupPreferenceServiceTest {
         assertEquals(0, new BigDecimal("2000.00").compareTo(summary.maxBudget()));
         assertEquals(0, new BigDecimal("1500.00").compareTo(summary.averageBudget()));
         assertEquals(PreferredPace.RELAXED, summary.preferredPace());
-        assertEquals(TransportMode.PUBLIC_TRANSIT, summary.preferredTransport());
+        assertEquals(TransportMode.DRIVING, summary.preferredTransport());
 
         assertEquals(List.of("museum", "nature"), List.copyOf(summary.interestScores().keySet()));
         assertEquals(0, new BigDecimal("2.50").compareTo(summary.interestScores().get("museum")));
@@ -257,7 +278,7 @@ class GroupPreferenceServiceTest {
             UUID.randomUUID(),
             null,
             PreferredPace.RELAXED,
-            TransportMode.PUBLIC_TRANSIT
+            TransportMode.WALKING
         );
 
         when(groupMemberRepository.existsActiveMembership(groupId, actorUserId, GroupMemberStatus.ACTIVE))
@@ -274,7 +295,7 @@ class GroupPreferenceServiceTest {
         assertNull(summary.averageBudget());
         assertTrue(summary.interestScores().isEmpty());
         assertEquals(PreferredPace.RELAXED, summary.preferredPace());
-        assertEquals(TransportMode.PUBLIC_TRANSIT, summary.preferredTransport());
+        assertEquals(TransportMode.WALKING, summary.preferredTransport());
     }
 
     @Test

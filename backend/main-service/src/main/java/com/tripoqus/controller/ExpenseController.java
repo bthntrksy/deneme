@@ -16,8 +16,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 
-import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -42,12 +44,13 @@ public class ExpenseController {
     }
 
     @GetMapping
-    public ResponseEntity<List<ExpenseResponse>> getGroupExpenses(
+    public ResponseEntity<Page<ExpenseResponse>> getGroupExpenses(
         @AuthenticationPrincipal Jwt jwt,
-        @PathVariable UUID groupId
+        @PathVariable UUID groupId,
+        @PageableDefault(size = 20) Pageable pageable
     ) {
         UUID actorUserId = UUID.fromString(jwt.getSubject());
-        return ResponseEntity.ok(expenseService.getGroupExpenses(actorUserId, groupId));
+        return ResponseEntity.ok(expenseService.getGroupExpenses(actorUserId, groupId, pageable));
     }
 
     @GetMapping("/{expenseId}")

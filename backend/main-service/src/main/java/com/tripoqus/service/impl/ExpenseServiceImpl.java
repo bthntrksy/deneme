@@ -22,10 +22,14 @@ import com.tripoqus.service.ExpenseService;
 import com.tripoqus.service.ExpenseSplitCalculator;
 import com.tripoqus.service.FinancialLedgerService;
 import com.tripoqus.service.GroupAccessService;
+import com.tripoqus.entity.enums.GroupMemberRole;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -193,6 +197,40 @@ public class ExpenseServiceImpl implements ExpenseService {
 
     @Override
     @Transactional(readOnly = true)
+    public Page<ExpenseResponse> getGroupExpenses(UUID actorUserId, UUID groupId, Pageable pageable) {
+        if (actorUserId == null || groupId == null || pageable == null) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Actor user ID, group ID and pageable are required"
+            );
+        }
+
+        groupAccessService.requireActiveMember(groupId, actorUserId);
+
+        Page<Expense> expensePage = expenseRepository.findAllByGroupIdWithUsers(groupId, pageable);
+        List<Expense> expenses = expensePage.getContent();
+        if (expenses.isEmpty()) {
+            return new PageImpl<>(List.of(), pageable, expensePage.getTotalElements());
+        }
+
+        List<UUID> expenseIds = expenses.stream()
+            .map(Expense::getId)
+            .toList();
+
+        Map<UUID, List<ExpenseSplit>> splitsByExpenseId = expenseSplitRepository
+            .findAllByExpenseIdInWithUser(expenseIds)
+            .stream()
+            .collect(Collectors.groupingBy(split -> split.getExpense().getId()));
+
+        List<ExpenseResponse> content = expenses.stream()
+            .map(expense -> toResponse(expense, splitsByExpenseId.getOrDefault(expense.getId(), List.of())))
+            .toList();
+
+        return new PageImpl<>(content, pageable, expensePage.getTotalElements());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public ExpenseResponse getExpenseDetail(UUID actorUserId, UUID groupId, UUID expenseId) {
         if (actorUserId == null || groupId == null || expenseId == null) {
             throw new ResponseStatusException(
@@ -227,6 +265,24 @@ public class ExpenseServiceImpl implements ExpenseService {
 
         Expense expense = expenseRepository.findByGroupIdAndIdForUpdate(groupId, expenseId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Expense not found"));
+            
+        boolean isCreator = expense.getCreatedByUser() != null
+            && actorUserId.equals(expense.getCreatedByUser().getId());
+        boolean isPayer = expense.getPaidByUser() != null
+            && actorUserId.equals(expense.getPaidByUser().getId());
+        boolean isGroupAdmin = !isCreator && !isPayer && groupMemberRepository.existsActiveMembershipWithRole(
+            groupId,
+            actorUserId,
+            GroupMemberRole.GROUP_ADMIN,
+            GroupMemberStatus.ACTIVE
+        );
+
+        if (!isCreator && !isPayer && !isGroupAdmin) {
+            throw new ResponseStatusException(
+                HttpStatus.FORBIDDEN,
+                "Only the expense creator, payer, or a group admin can cancel this expense"
+            );
+        }
 
         if (expense.getStatus() == ExpenseStatus.CANCELLED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Expense is already cancelled");
