@@ -137,11 +137,22 @@ async def _fetch_overpass_candidates(
                 "Accept": "application/json"
             }
         ) as client:
-            resp = await client.post(OVERPASS_URL, data={"data": query})
+            resp = await client.post(
+                OVERPASS_URL,
+                data={"data": query}
+            )
             resp.raise_for_status()
             elements = resp.json().get("elements", [])
+
     except Exception as exc:
-        raise PlaceProviderUnavailableError("Overpass API'ye ulasilamadi.") from exc
+        raise PlaceProviderUnavailableError(
+            "Overpass API'ye ulasilamadi."
+        ) from exc
+
+    if not isinstance(elements, list):
+        raise PlaceProviderUnavailableError(
+            "Overpass API gecersiz yanit dondurdu."
+        )
 
     candidates: list[CandidatePlace] = []
     for el in elements:
