@@ -1,10 +1,10 @@
 package com.tripoqus.service.impl;
 
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -25,7 +25,7 @@ import com.tripoqus.service.OptimizationEngineClient;
 import com.tripoqus.service.RouteGenerationService;
 import com.tripoqus.service.RoutePreferenceMapper;
 
-// Persistence implementasyonu hazır olunca @Service eklenecek.
+@Service
 public class RouteGenerationServiceImpl
         implements RouteGenerationService {
 
@@ -35,8 +35,7 @@ public class RouteGenerationServiceImpl
     private final OptimizationEngineClient optimizationClient;
     private final ItineraryPersistenceService persistenceService;
 
-    private final Optional<DayRecalculationService>
-            dayRecalculationService;
+    private final DayRecalculationService dayRecalculationService;
 
     private final TransactionTemplate snapshotTransaction;
 
@@ -46,7 +45,7 @@ public class RouteGenerationServiceImpl
             RoutePreferenceMapper preferenceMapper,
             OptimizationEngineClient optimizationClient,
             ItineraryPersistenceService persistenceService,
-            Optional<DayRecalculationService> dayRecalculationService,
+            DayRecalculationService dayRecalculationService,
             PlatformTransactionManager transactionManager) {
 
         this.jobRepository = jobRepository;
@@ -54,7 +53,7 @@ public class RouteGenerationServiceImpl
         this.preferenceMapper = preferenceMapper;
         this.optimizationClient = optimizationClient;
         this.persistenceService = persistenceService;
-        this.dayRecalculationService = dayRecalculationService;
+        this.dayRecalculationService = Objects.requireNonNull(dayRecalculationService);
 
         this.snapshotTransaction =
                 new TransactionTemplate(transactionManager);
@@ -127,15 +126,7 @@ public class RouteGenerationServiceImpl
     private void recalculateApprovedDay(
             ClaimedRouteJob job) {
 
-        DayRecalculationService recalculationService =
-                dayRecalculationService.orElseThrow(
-                        () -> new ResponseStatusException(
-                                HttpStatus.SERVICE_UNAVAILABLE,
-                                "Day recalculation is unavailable"
-                        )
-                );
-
-        var outcome = recalculationService.recalculate(
+        var outcome = dayRecalculationService.recalculate(
                 job.groupId(),
                 job.sourceVoteId(),
                 job.expectedRouteVersion()

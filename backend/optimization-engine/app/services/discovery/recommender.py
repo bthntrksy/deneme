@@ -18,7 +18,7 @@ from app.services.discovery.opening_hours import parse_opening_hours
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 GEMINI_URL = (
     "https://generativelanguage.googleapis.com/v1beta/models/"
-    "gemini-2.5-flash:generateContent"
+    "gemini-3.5-flash-lite:generateContent"
 )
 
 CENT = Decimal("0.01")
@@ -130,14 +130,18 @@ async def _fetch_overpass_candidates(
     out body {limit};
     """
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(
+            timeout=10.0,
+            headers={
+                "User-Agent": "Tripoqus/1.0 (University Graduation Project)",
+                "Accept": "application/json"
+            }
+        ) as client:
             resp = await client.post(OVERPASS_URL, data={"data": query})
             resp.raise_for_status()
             elements = resp.json().get("elements", [])
     except Exception as exc:
         raise PlaceProviderUnavailableError("Overpass API'ye ulasilamadi.") from exc
-    if not isinstance(elements, list):
-        raise PlaceProviderUnavailableError("Overpass API gecersiz yanit dondurdu.")
 
     candidates: list[CandidatePlace] = []
     for el in elements:

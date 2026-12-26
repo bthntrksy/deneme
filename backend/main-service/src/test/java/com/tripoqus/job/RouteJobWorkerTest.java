@@ -15,7 +15,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.tripoqus.dto.internal.ClaimedRouteJob;
 import com.tripoqus.service.RouteGenerationService;
@@ -26,9 +27,6 @@ class RouteJobWorkerTest {
 
     @Mock
     private RouteJobTransactionService transactionService;
-
-    @Mock
-    private ObjectProvider<RouteGenerationService> generationProvider;
 
     @Mock
     private RouteGenerationService generationService;
@@ -44,24 +42,12 @@ class RouteJobWorkerTest {
 
         worker = new RouteJobWorker(
                 transactionService,
-                generationProvider
+                generationService
         );
     }
 
     @Test
-    void shouldNotClaimWithoutGenerationService() {
-
-        worker.execute(jobId);
-
-        verifyNoInteractions(transactionService);
-        verifyNoInteractions(generationService);
-    }
-
-    @Test
     void shouldNotProcessAlreadyClaimedJob() {
-
-        when(generationProvider.getIfAvailable())
-                .thenReturn(generationService);
 
         when(transactionService.claim(jobId))
                 .thenReturn(Optional.empty());
@@ -83,9 +69,6 @@ class RouteJobWorkerTest {
                 null,
                 0
         );
-
-        when(generationProvider.getIfAvailable())
-                .thenReturn(generationService);
 
         when(transactionService.claim(jobId))
                 .thenReturn(Optional.of(claimed));
@@ -110,9 +93,6 @@ class RouteJobWorkerTest {
                 0
         );
 
-        when(generationProvider.getIfAvailable())
-                .thenReturn(generationService);
-
         when(transactionService.claim(jobId))
                 .thenReturn(Optional.of(claimed));
 
@@ -131,5 +111,32 @@ class RouteJobWorkerTest {
                 jobId,
                 "Route publication did not complete"
         );
+    }
+    @Test
+    void shouldExposeSafeConflictReason() {
+        var claimed = new ClaimedRouteJob(jobId, groupId, null, 0);
+        when(transactionService.claim(jobId)).thenReturn(Optional.of(claimed));
+        doThrow(new ResponseStatusException(HttpStatus.CONFLICT,
+                "No suitable places found for route generation"))
+                .when(generationService).process(claimed);
+
+        worker.execute(jobId);
+
+        verify(transactionService).fail(jobId,
+                "No suitable places found for route generation");
+    }
+
+    @Test
+    void shouldNotExposeArbitraryUpstreamError() {
+        var claimed = new ClaimedRouteJob(jobId, groupId, null, 0);
+        when(transactionService.claim(jobId)).thenReturn(Optional.of(claimed));
+        doThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                "Internal upstream diagnostic"))
+                .when(generationService).process(claimed);
+
+        worker.execute(jobId);
+
+        verify(transactionService).fail(jobId,
+                "Optimization engine returned an invalid response");
     }
 }

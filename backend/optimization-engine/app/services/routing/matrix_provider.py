@@ -10,8 +10,8 @@ from app.services.routing.geometry import encode_polyline
 DistanceSource = Literal["OPENROUTESERVICE", "HAVERSINE"]
 PolylineSource = Literal["OPENROUTESERVICE", "STRAIGHT_LINE"]
 
-ORS_MATRIX_URL = "https://api.openrouteservice.org/v2/matrix/{profile}"
-ORS_DIRECTIONS_URL = "https://api.openrouteservice.org/v2/directions/{profile}"
+ORS_MATRIX_URL = "https://api.heigit.org/openrouteservice/v2/matrix/{profile}"
+ORS_DIRECTIONS_URL = "https://api.heigit.org/openrouteservice/v2/directions/{profile}"
 ORS_MAX_LOCATIONS = 50
 ORS_TIMEOUT_SECONDS = 10.0
 

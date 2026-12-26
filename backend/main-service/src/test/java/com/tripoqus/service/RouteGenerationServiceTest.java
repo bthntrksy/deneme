@@ -99,7 +99,7 @@ class RouteGenerationServiceTest {
     void setUp() {
 
         service = createService(
-                Optional.of(dayRecalculationService)
+                dayRecalculationService
         );
 
         User actor = new User();
@@ -424,33 +424,6 @@ class RouteGenerationServiceTest {
         verifyNoInteractions(transactionManager);
     }
 
-    @Test
-    void shouldRejectVoteJobWithoutRecalculationService() {
-
-        service = createService(Optional.empty());
-
-        ClaimedRouteJob job = new ClaimedRouteJob(
-                jobId,
-                groupId,
-                UUID.randomUUID(),
-                3
-        );
-
-        ResponseStatusException exception =
-                assertThrows(
-                        ResponseStatusException.class,
-                        () -> service.process(job)
-                );
-
-        assertEquals(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                exception.getStatusCode()
-        );
-
-        verifyNoInteractions(persistenceService);
-        verifyNoInteractions(optimizationClient);
-    }
-
     private void prepareInitialSnapshot() {
 
         when(transactionManager.getTransaction(any()))
@@ -479,7 +452,7 @@ class RouteGenerationServiceTest {
     }
 
     private RouteGenerationService createService(
-            Optional<DayRecalculationService> recalculationService) {
+            DayRecalculationService recalculationService) {
 
         return new RouteGenerationServiceImpl(
                 jobRepository,

@@ -17,13 +17,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import com.tripoqus.entity.RouteGenerationJob;
 import com.tripoqus.entity.enums.RouteGenerationJobStatus;
 import com.tripoqus.repository.RouteGenerationJobRepository;
-import com.tripoqus.service.RouteGenerationService;
 import com.tripoqus.service.RouteJobService;
 import com.tripoqus.service.RouteJobTransactionService;
 
@@ -42,12 +40,6 @@ class RouteJobDispatcherTest {
     @Mock
     private ThreadPoolTaskExecutor executor;
 
-    @Mock
-    private ObjectProvider<RouteGenerationService> generationProvider;
-
-    @Mock
-    private RouteGenerationService generationService;
-
     private RouteJobDispatcher dispatcher;
 
     private final UUID jobId = UUID.randomUUID();
@@ -59,15 +51,12 @@ class RouteJobDispatcherTest {
                 jobRepository,
                 transactionService,
                 worker,
-                executor,
-                generationProvider
+                executor
         );
     }
 
     @Test
-    void shouldNotDispatchWithoutGenerationService() {
-
-        dispatcher.onApplicationReady();
+    void shouldNotDispatchBeforeApplicationReady() {
 
         dispatcher.onJobReserved(
                 new RouteJobService.JobReserved(jobId)
@@ -166,9 +155,6 @@ class RouteJobDispatcherTest {
                 RouteGenerationJobStatus.PROCESSING
         );
 
-        when(generationProvider.getIfAvailable())
-                .thenReturn(generationService);
-
         when(jobRepository
                 .findTop10ByStatusOrderByCreatedAtAscIdAsc(
                         RouteGenerationJobStatus.PROCESSING))
@@ -186,9 +172,6 @@ class RouteJobDispatcherTest {
     }
 
     private void startDispatcher() {
-
-        when(generationProvider.getIfAvailable())
-                .thenReturn(generationService);
 
         when(jobRepository
                 .findTop10ByStatusOrderByCreatedAtAscIdAsc(

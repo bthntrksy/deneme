@@ -1,6 +1,8 @@
 package com.tripoqus.service;
 
 import java.util.Optional;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -24,6 +26,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.tripoqus.entity.Group;
+import com.tripoqus.entity.Itinerary;
 import com.tripoqus.entity.RouteGenerationJob;
 import com.tripoqus.entity.User;
 import com.tripoqus.entity.Vote;
@@ -32,6 +35,7 @@ import com.tripoqus.entity.enums.RouteGenerationJobStatus;
 import com.tripoqus.entity.enums.UserStatus;
 import com.tripoqus.entity.enums.VoteStatus;
 import com.tripoqus.repository.GroupRepository;
+import com.tripoqus.repository.ItineraryRepository;
 import com.tripoqus.repository.RouteGenerationJobRepository;
 import com.tripoqus.repository.UserRepository;
 import com.tripoqus.repository.VoteRepository;
@@ -58,6 +62,9 @@ class RouteJobServiceTest {
     @Mock
     private ApplicationEventPublisher eventPublisher;
 
+    @Mock
+    private ItineraryRepository itineraryRepository;
+
     private RouteJobService service;
 
     private final UUID groupId = UUID.randomUUID();
@@ -76,7 +83,8 @@ class RouteJobServiceTest {
                 userRepository,
                 jobRepository,
                 voteRepository,
-                eventPublisher
+                eventPublisher,
+                itineraryRepository
         );
 
         group = new Group();
@@ -274,6 +282,73 @@ class RouteJobServiceTest {
                 .saveAndFlush(any());
 
         verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void shouldReadPendingJobForActiveMember() {
+        var job = new RouteGenerationJob();
+        job.setId(jobId);
+        job.setGroup(group);
+        when(jobRepository.findByIdAndGroup_Id(jobId, groupId))
+                .thenReturn(Optional.of(job));
+
+        var response = service.getJob(userId, groupId, jobId);
+
+        assertEquals(jobId, response.jobId());
+        assertEquals(RouteGenerationJobStatus.PENDING, response.status());
+        assertEquals(List.of(), response.excludedPlaces());
+        verify(groupAccessService).requireActiveMember(groupId, userId);
+        verifyNoInteractions(itineraryRepository);
+    }
+
+    @Test
+    void shouldRejectJobReadByNonMember() {
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN))
+                .when(groupAccessService).requireActiveMember(groupId, userId);
+
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.getJob(userId, groupId, jobId));
+        verifyNoInteractions(jobRepository, itineraryRepository);
+    }
+
+    @Test
+    void shouldNotReturnJobFromAnotherGroup() {
+        when(jobRepository.findByIdAndGroup_Id(jobId, groupId))
+                .thenReturn(Optional.empty());
+
+        assertStatus(HttpStatus.NOT_FOUND, () -> service.getJob(userId, groupId, jobId));
+        verifyNoInteractions(itineraryRepository);
+    }
+
+    @Test
+    void shouldReadPublishedVersionInsteadOfCurrentVersion() {
+        group.setCurrentRouteVersion(3);
+        var job = new RouteGenerationJob();
+        job.setId(jobId);
+        job.setGroup(group);
+        job.setStatus(RouteGenerationJobStatus.COMPLETED);
+        job.setResultRouteVersion(1);
+        job.setWarnings(List.of(Map.of("code", "MEAL_NOT_SCHEDULED",
+                "day", 1, "message", "No restaurant available")));
+
+        var itinerary = new Itinerary();
+        itinerary.setJob(job);
+        itinerary.setRouteVersion(1);
+        itinerary.setSolverMetadata(Map.of("excluded_places", List.of(Map.of(
+                "place_id", "osm_123", "day", 1,
+                "reason_code", "BUDGET_LIMIT", "reason", "Over budget"))));
+
+        when(jobRepository.findByIdAndGroup_Id(jobId, groupId))
+                .thenReturn(Optional.of(job));
+        when(itineraryRepository.findByGroup_IdAndRouteVersionAndIsDeletedFalse(groupId, 1))
+                .thenReturn(Optional.of(itinerary));
+
+        var response = service.getJob(userId, groupId, jobId);
+
+        assertEquals(1, response.resultRouteVersion());
+        assertEquals("MEAL_NOT_SCHEDULED", response.warnings().get(0).code());
+        assertNull(response.warnings().get(0).sourcePlaceId());
+        assertEquals("osm_123", response.excludedPlaces().get(0).sourcePlaceId());
+        assertEquals("BUDGET_LIMIT", response.excludedPlaces().get(0).reasonCode());
     }
 
     private void assertStatus(

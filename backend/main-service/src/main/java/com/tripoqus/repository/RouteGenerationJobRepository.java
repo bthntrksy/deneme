@@ -41,4 +41,7 @@ public interface RouteGenerationJobRepository
     List<RouteGenerationJob> findTop10ByStatusOrderByCreatedAtAscIdAsc(
             RouteGenerationJobStatus status
     );
+
+    Optional<RouteGenerationJob> findFirstByGroup_IdAndStatusInOrderByCreatedAtDescIdDesc(
+            UUID groupId, Collection<RouteGenerationJobStatus> statuses);
 }

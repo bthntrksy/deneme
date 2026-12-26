@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,6 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.tripoqus.dto.internal.ClaimedRouteJob;
 import com.tripoqus.dto.internal.DayRecalculationOutcome;
+import com.tripoqus.dto.internal.DayRecalculationRequest;
 import com.tripoqus.dto.internal.DiscoveryResult;
 import com.tripoqus.dto.internal.InitialRouteSnapshot;
 import com.tripoqus.dto.internal.RoutePlanningRequest;
@@ -34,17 +36,23 @@ import com.tripoqus.entity.ItineraryDay;
 import com.tripoqus.entity.ItineraryStop;
 import com.tripoqus.entity.Place;
 import com.tripoqus.entity.RouteGenerationJob;
+import com.tripoqus.entity.TempRouteCandidate;
+import com.tripoqus.entity.Vote;
 import com.tripoqus.entity.enums.GroupStatus;
 import com.tripoqus.entity.enums.HoursConfidence;
 import com.tripoqus.entity.enums.ItineraryStatus;
 import com.tripoqus.entity.enums.ItineraryStopNodeType;
 import com.tripoqus.entity.enums.RouteGenerationJobStatus;
 import com.tripoqus.entity.enums.TransportMode;
+import com.tripoqus.entity.enums.VoteStatus;
+import com.tripoqus.entity.enums.VoteType;
 import com.tripoqus.repository.GroupRepository;
 import com.tripoqus.repository.ItineraryDayRepository;
 import com.tripoqus.repository.ItineraryRepository;
 import com.tripoqus.repository.ItineraryStopRepository;
 import com.tripoqus.repository.RouteGenerationJobRepository;
+import com.tripoqus.repository.TempRouteCandidateRepository;
+import com.tripoqus.repository.VoteRepository;
 import com.tripoqus.service.GroupPreferenceService;
 import com.tripoqus.service.ItineraryPersistenceService;
 import com.tripoqus.service.PlaceCandidatePersistenceService;
@@ -65,6 +73,8 @@ public class ItineraryPersistenceServiceImpl
     private final ItineraryRepository itineraryRepository;
     private final ItineraryDayRepository dayRepository;
     private final ItineraryStopRepository stopRepository;
+    private final VoteRepository voteRepository;
+    private final TempRouteCandidateRepository candidateRepository;
 
     private final PlaceCandidatePersistenceService candidatePersistence;
     private final GroupPreferenceService preferenceService;
@@ -78,7 +88,9 @@ public class ItineraryPersistenceServiceImpl
             ItineraryStopRepository stopRepository,
             PlaceCandidatePersistenceService candidatePersistence,
             GroupPreferenceService preferenceService,
-            RoutePreferenceMapper preferenceMapper) {
+            RoutePreferenceMapper preferenceMapper,
+            VoteRepository voteRepository,
+            TempRouteCandidateRepository candidateRepository) {
 
         this.groupRepository = groupRepository;
         this.jobRepository = jobRepository;
@@ -88,6 +100,8 @@ public class ItineraryPersistenceServiceImpl
         this.candidatePersistence = candidatePersistence;
         this.preferenceService = preferenceService;
         this.preferenceMapper = preferenceMapper;
+        this.voteRepository = voteRepository;
+        this.candidateRepository = candidateRepository;
     }
 
     @Override
@@ -204,14 +218,319 @@ public class ItineraryPersistenceServiceImpl
     @Override
     @Transactional
     public void publishRecalculatedDay(
-            ClaimedRouteJob job,
+            ClaimedRouteJob claimedJob,
             DayRecalculationOutcome outcome) {
 
-        // Implemented in the next persistence step.
-        throw new ResponseStatusException(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                "Day recalculation publication is not available"
-        );
+        Group group = groupRepository
+                .findActiveByIdForUpdate(claimedJob.groupId())
+                .orElseThrow(() -> conflict("Group not found"));
+
+        RouteGenerationJob job = jobRepository
+                .findByIdForUpdate(claimedJob.jobId())
+                .orElseThrow(() -> conflict("Route job not found"));
+
+        validatePublication(group, job, claimedJob);
+
+        if (job.getSourceVoteId() == null
+                || !"VOTE_APPROVED".equals(job.getTriggerReason())) {
+            throw conflict("Invalid recalculation job");
+        }
+
+        Itinerary previous = findPreviousItinerary(group);
+        if (previous == null) {
+            throw conflict("Current itinerary not found");
+        }
+
+        Vote vote = voteRepository.findByIdAndGroupIdForUpdate(
+                job.getSourceVoteId(), group.getId())
+                .orElseThrow(() -> conflict("Vote not found"));
+
+        var request = outcome.request();
+        var result = outcome.result();
+        int dayNumber = request.dayNumber();
+
+        if (vote.getStatus() != VoteStatus.APPROVED
+                || !Objects.equals(vote.getBaseRouteVersion(), claimedJob.expectedRouteVersion())
+                || !previous.getId().equals(vote.getItinerary().getId())
+                || !Objects.equals(vote.getDayNumber(), dayNumber)) {
+            throw conflict("Approved vote no longer matches the current route");
+        }
+
+        if (result.days().size() != 1
+                || !Objects.equals(result.days().get(0).day(), dayNumber)) {
+            throw invalidResult("Invalid recalculated day");
+        }
+        var newDay = result.days().get(0);
+
+        List<ItineraryDay> oldDays = dayRepository
+                .findAllByItinerary_IdOrderByDayNumberAsc(previous.getId());
+        Map<Integer, List<ItineraryStop>> oldStops = new LinkedHashMap<>();
+        for (ItineraryDay day : oldDays) {
+            oldStops.put(day.getDayNumber(), stopRepository
+                    .findAllByItineraryDay_IdOrderByStopOrderAsc(day.getId()));
+        }
+        ItineraryDay oldTarget = oldDays.stream()
+                .filter(day -> day.getDayNumber() == dayNumber)
+                .findFirst().orElseThrow(() -> conflict("Target day not found"));
+        List<ItineraryStop> targetStops = oldStops.get(dayNumber);
+
+        // The visit endpoint must use the same group lock and block active jobs.
+        List<ItineraryStop> visited = targetStops.stream()
+                .filter(stop -> Boolean.TRUE.equals(stop.getIsVisited()))
+                .toList();
+        validateVisitedStops(visited, request, newDay);
+
+        List<TempRouteCandidate> candidates = candidateRepository.findAllByGroup_Id(group.getId());
+        Map<String, Place> places = new HashMap<>();
+        for (TempRouteCandidate candidate : candidates) {
+            places.put(candidate.getPlace().getOsmId(), candidate.getPlace());
+        }
+        Set<String> otherDayPlaces = new HashSet<>();
+        Map<String, Integer> selectedDays = new HashMap<>();
+        for (var entry : oldStops.entrySet()) {
+            for (ItineraryStop stop : entry.getValue()) {
+                if (stop.getPlace() != null) {
+                    String osmId = stop.getPlace().getOsmId();
+                    places.put(osmId, stop.getPlace());
+                    if (entry.getKey() != dayNumber) {
+                        otherDayPlaces.add(osmId);
+                        selectedDays.put(osmId, entry.getKey());
+                    }
+                }
+            }
+        }
+
+        String targetId = vote.getTargetPlace().getOsmId();
+        Set<String> allowed = new HashSet<>();
+        request.places().forEach(node -> allowed.add(node.placeId()));
+        request.visitedStops().forEach(stop -> {
+            if (stop.placeId() != null) allowed.add(stop.placeId());
+        });
+        Set<String> newDayPlaces = new HashSet<>();
+        for (var stop : newDay.stops()) {
+            if (stop.placeId() != null) {
+                if (!allowed.contains(stop.placeId()) || !places.containsKey(stop.placeId())
+                        || otherDayPlaces.contains(stop.placeId()) || !newDayPlaces.add(stop.placeId())) {
+                    throw invalidResult("Invalid scheduled place in recalculated day");
+                }
+                selectedDays.put(stop.placeId(), dayNumber);
+            }
+        }
+
+        if (vote.getVoteType() == null) {
+            throw conflict("Unsupported vote type");
+        }
+        switch (vote.getVoteType()) {
+            case ADD_PLACE -> {
+                boolean added = newDay.stops().stream().anyMatch(stop ->
+                        targetId.equals(stop.placeId()) && !Boolean.TRUE.equals(stop.isVisited()));
+                if (!added || otherDayPlaces.contains(targetId)
+                        || targetStops.stream().anyMatch(stop -> stop.getPlace() != null
+                                && targetId.equals(stop.getPlace().getOsmId()))) {
+                    throw conflict("Approved place could not be added");
+                }
+            }
+            case REMOVE_PLACE -> {
+                boolean removable = vote.getTargetStop() != null && targetStops.stream().anyMatch(stop ->
+                        stop.getId().equals(vote.getTargetStop().getId())
+                        && !Boolean.TRUE.equals(stop.getIsVisited())
+                        && stop.getPlace() != null && targetId.equals(stop.getPlace().getOsmId()));
+                if (!removable || newDayPlaces.contains(targetId)) {
+                    throw conflict("Approved removal could not be applied");
+                }
+            }
+            default -> throw conflict("Unsupported vote type");
+        }
+
+        Map<String, Object> metadata = new LinkedHashMap<>(previous.getSolverMetadata());
+        BigDecimal otherCost = oldStops.entrySet().stream()
+                .filter(entry -> entry.getKey() != dayNumber)
+                .flatMap(entry -> entry.getValue().stream())
+                .map(ItineraryStop::getEstimatedCost)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal dayCost = newDay.stops().stream()
+                .map(RoutePlanningResult.ScheduledStop::estimatedCost)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        Object tripCap = metadata.get("max_budget_per_person");
+        if (tripCap != null && otherCost.add(dayCost).compareTo(new BigDecimal(tripCap.toString())) > 0) {
+            throw conflict("Recalculated route exceeds trip budget");
+        }
+
+        // Only change candidate records affected by this recalculation.
+        Set<String> affected = new HashSet<>(allowed);
+        affected.add(targetId);
+        targetStops.stream().filter(stop -> stop.getPlace() != null)
+                .forEach(stop -> affected.add(stop.getPlace().getOsmId()));
+
+        Map<String, Object> dayDetails = copyJsonObject(metadata.get("day_details"));
+        dayDetails.put(String.valueOf(dayNumber), buildDayDetail(newDay));
+        metadata.put("day_details", dayDetails);
+
+        List<Object> exclusions = new ArrayList<>();
+        if (metadata.get("excluded_places") instanceof List<?> previousExclusions) {
+            for (Object entry : previousExclusions) {
+                if (entry instanceof Map<?, ?> exclusion
+                        && (!(exclusion.get("place_id") instanceof String placeId)
+                                || !affected.contains(placeId))) {
+                    exclusions.add(entry);
+                }
+            }
+        }
+        result.excludedPlaces().forEach(exclusion -> exclusions.add(exclusionMetadata(exclusion)));
+        metadata.put("excluded_places", exclusions);
+
+        int maxStage = result.relaxationLevelReached();
+        Set<String> providers = new HashSet<>();
+        for (Object detail : dayDetails.values()) {
+            if (detail instanceof Map<?, ?> map) {
+                if (map.get("distance_source") != null) {
+                    providers.add(map.get("distance_source").toString());
+                }
+                if (map.get("relaxation_stage") instanceof Number stage) {
+                    maxStage = Math.max(maxStage, stage.intValue());
+                }
+            }
+        }
+
+        previous.setStatus(ItineraryStatus.SUPERSEDED);
+        itineraryRepository.saveAndFlush(previous);
+
+        int version = Math.addExact(group.getCurrentRouteVersion(), 1);
+        Itinerary itinerary = new Itinerary();
+        itinerary.setGroup(group);
+        itinerary.setJob(job);
+        itinerary.setRouteVersion(version);
+        itinerary.setStatus(ItineraryStatus.ACTIVE);
+        itinerary.setChangedDays(new Integer[]{dayNumber});
+        itinerary.setTransportMode(previous.getTransportMode());
+        itinerary.setRoutingProvider(providers.isEmpty() ? "NONE"
+                : providers.size() == 1 ? providers.iterator().next() : "MIXED");
+        itinerary.setRelaxationStageApplied(maxStage);
+        itinerary.setSolverMetadata(metadata);
+        itineraryRepository.saveAndFlush(itinerary);
+
+        for (ItineraryDay oldDay : oldDays) {
+            if (oldDay.getDayNumber() != dayNumber) {
+                ItineraryDay copied = copyDay(itinerary, oldDay);
+                for (ItineraryStop oldStop : oldStops.get(oldDay.getDayNumber())) {
+                    copyStop(copied, oldStop, oldStop.getStopOrder());
+                }
+            } else {
+                ItineraryDay savedDay = persistDay(itinerary,
+                        oldTarget.getPlanDate().minusDays(dayNumber - 1L), newDay);
+                int visitedIndex = 0;
+                for (var stop : newDay.stops()) {
+                    if (Boolean.TRUE.equals(stop.isVisited())) {
+                        copyStop(savedDay, visited.get(visitedIndex++), stop.order());
+                    } else {
+                        persistInitialStop(savedDay, stop, places);
+                    }
+                }
+            }
+        }
+
+        Map<String, RoutePlanningResult.ExcludedPlace> newExclusions = new HashMap<>();
+        result.excludedPlaces().forEach(exclusion -> newExclusions.put(exclusion.placeId(), exclusion));
+        for (TempRouteCandidate candidate : candidates) {
+            String id = candidate.getPlace().getOsmId();
+            if (!affected.contains(id)) continue;
+            Integer selectedDay = selectedDays.get(id);
+            candidate.setIsSelectedInRoute(selectedDay != null);
+            if (selectedDay != null) {
+                candidate.setKmeansClusterDay(selectedDay);
+                candidate.setExclusionReason(null);
+            } else if (vote.getVoteType() == VoteType.REMOVE_PLACE && targetId.equals(id)) {
+                candidate.setKmeansClusterDay(dayNumber);
+                candidate.setExclusionReason("VOTE_REMOVED");
+            } else if (newExclusions.containsKey(id)) {
+                var exclusion = newExclusions.get(id);
+                candidate.setKmeansClusterDay(exclusion.day());
+                candidate.setExclusionReason(exclusion.reasonCode().name() + ": " + exclusion.reason());
+            } else {
+                candidate.setKmeansClusterDay(null);
+                candidate.setExclusionReason("NOT_SELECTED");
+            }
+            candidateRepository.save(candidate);
+        }
+
+        group.setCurrentRouteVersion(version);
+        groupRepository.save(group);
+        completeJob(job, version, result);
+        jobRepository.flush();
+    }
+
+    private void validateVisitedStops(List<ItineraryStop> visited,
+                                      DayRecalculationRequest request,
+                                      RoutePlanningResult.DayItinerary day) {
+        var returned = day.stops().stream().filter(stop -> Boolean.TRUE.equals(stop.isVisited())).toList();
+        if (visited.size() != request.visitedStops().size() || visited.size() != returned.size()) {
+            throw conflict("Visited stops changed during recalculation");
+        }
+        for (int i = 0; i < visited.size(); i++) {
+            ItineraryStop old = visited.get(i);
+            var expected = request.visitedStops().get(i);
+            var actual = returned.get(i);
+            String osmId = old.getPlace() == null ? null : old.getPlace().getOsmId();
+            if (!Objects.equals(osmId, expected.placeId())
+                    || !Objects.equals(osmId, actual.placeId())
+                    || old.getNodeType() != expected.nodeType()
+                    || old.getNodeType() != actual.nodeType()
+                    || !Objects.equals(old.getPlannedArrivalTime(), toLocalTime(expected.arrivalMinute()))
+                    || !Objects.equals(old.getPlannedDepartureTime(), toLocalTime(expected.departureMinute()))
+                    || !Objects.equals(old.getPlannedArrivalTime(), toLocalTime(actual.arrivalMinute()))
+                    || !Objects.equals(old.getPlannedDepartureTime(), toLocalTime(actual.departureMinute()))
+                    || old.getEstimatedCost().compareTo(expected.estimatedCost()) != 0
+                    || old.getEstimatedCost().compareTo(actual.estimatedCost()) != 0) {
+                throw conflict("Visited stops changed during recalculation");
+            }
+        }
+    }
+
+    private ItineraryDay copyDay(Itinerary itinerary, ItineraryDay old) {
+        ItineraryDay day = new ItineraryDay();
+        day.setItinerary(itinerary);
+        day.setDayNumber(old.getDayNumber());
+        day.setPlanDate(old.getPlanDate());
+        day.setClusterCentroid(old.getClusterCentroid());
+        day.setRoutePolyline(old.getRoutePolyline());
+        day.setEncodedPolyline(old.getEncodedPolyline());
+        day.setTotalDistanceMeters(old.getTotalDistanceMeters());
+        day.setTotalTravelTimeSec(old.getTotalTravelTimeSec());
+        return dayRepository.save(day);
+    }
+
+    private void copyStop(ItineraryDay day, ItineraryStop old, int order) {
+        ItineraryStop stop = new ItineraryStop();
+        stop.setItineraryDay(day);
+        stop.setPlace(old.getPlace());
+        stop.setStopOrder(order);
+        stop.setNodeType(old.getNodeType());
+        stop.setPlannedArrivalTime(old.getPlannedArrivalTime());
+        stop.setPlannedDepartureTime(old.getPlannedDepartureTime());
+        stop.setVisitDurationMin(old.getVisitDurationMin());
+        stop.setTimeWindowStart(old.getTimeWindowStart());
+        stop.setTimeWindowEnd(old.getTimeWindowEnd());
+        stop.setHoursConfidence(old.getHoursConfidence());
+        stop.setIsSoftWindowRelaxed(old.getIsSoftWindowRelaxed());
+        stop.setTravelTimeFromPrevSec(old.getTravelTimeFromPrevSec());
+        stop.setDistanceFromPrevMeters(old.getDistanceFromPrevMeters());
+        stop.setEstimatedCost(old.getEstimatedCost());
+        stop.setIsVisited(old.getIsVisited());
+        stop.setVisitedAt(old.getVisitedAt());
+        stopRepository.save(stop);
+    }
+
+    private Map<String, Object> copyJsonObject(Object value) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (value instanceof Map<?, ?> map) {
+            map.forEach((key, item) -> result.put(key.toString(), item));
+        }
+        return result;
+    }
+
+    private Map<String, Object> exclusionMetadata(RoutePlanningResult.ExcludedPlace exclusion) {
+        return Map.of("place_id", exclusion.placeId(), "day", exclusion.day(),
+                "reason_code", exclusion.reasonCode().name(), "reason", exclusion.reason());
     }
 
     private void validatePublication(
@@ -590,53 +909,7 @@ public class ItineraryPersistenceServiceImpl
                 new LinkedHashMap<>();
 
         for (var day : result.days()) {
-
-            Map<String, Object> detail =
-                    new LinkedHashMap<>();
-
-            detail.put(
-                    "distance_source",
-                    day.distanceSource() == null
-                            ? null
-                            : day.distanceSource().name()
-            );
-
-            detail.put(
-                    "polyline_source",
-                    day.polylineSource() == null
-                            ? null
-                            : day.polylineSource().name()
-            );
-
-            detail.put(
-                    "relaxation_stage",
-                    day.relaxationStage()
-            );
-
-            Map<String, Object> stopSnapshots =
-                    new LinkedHashMap<>();
-
-            for (var stop : day.stops()) {
-
-                Map<String, Object> stopDetail =
-                        new LinkedHashMap<>();
-
-                stopDetail.put("name", stop.name());
-                stopDetail.put("lat", stop.lat());
-                stopDetail.put("lng", stop.lng());
-
-                stopSnapshots.put(
-                        String.valueOf(stop.order()),
-                        stopDetail
-                );
-            }
-
-            detail.put("stop_snapshots", stopSnapshots);
-
-            dayDetails.put(
-                    String.valueOf(day.day()),
-                    detail
-            );
+            dayDetails.put(String.valueOf(day.day()), buildDayDetail(day));
         }
 
         metadata.put("day_details", dayDetails);
@@ -656,6 +929,52 @@ public class ItineraryPersistenceServiceImpl
         );
 
         return metadata;
+    }
+
+    private Map<String, Object> buildDayDetail(RoutePlanningResult.DayItinerary day) {
+        Map<String, Object> detail =
+                new LinkedHashMap<>();
+
+        detail.put(
+                "distance_source",
+                day.distanceSource() == null
+                        ? null
+                        : day.distanceSource().name()
+        );
+
+        detail.put(
+                "polyline_source",
+                day.polylineSource() == null
+                        ? null
+                        : day.polylineSource().name()
+        );
+
+        detail.put(
+                "relaxation_stage",
+                day.relaxationStage()
+        );
+
+        Map<String, Object> stopSnapshots =
+                new LinkedHashMap<>();
+
+        for (var stop : day.stops()) {
+
+            Map<String, Object> stopDetail =
+                    new LinkedHashMap<>();
+
+            stopDetail.put("name", stop.name());
+            stopDetail.put("lat", stop.lat());
+            stopDetail.put("lng", stop.lng());
+
+            stopSnapshots.put(
+                    String.valueOf(stop.order()),
+                    stopDetail
+            );
+        }
+
+        detail.put("stop_snapshots", stopSnapshots);
+
+        return detail;
     }
 
     private void completeJob(

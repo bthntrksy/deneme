@@ -8,7 +8,6 @@ import java.util.concurrent.RejectedExecutionException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -22,7 +21,6 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import com.tripoqus.entity.RouteGenerationJob;
 import com.tripoqus.entity.enums.RouteGenerationJobStatus;
 import com.tripoqus.repository.RouteGenerationJobRepository;
-import com.tripoqus.service.RouteGenerationService;
 import com.tripoqus.service.RouteJobService;
 import com.tripoqus.service.RouteJobTransactionService;
 
@@ -42,9 +40,6 @@ public class RouteJobDispatcher {
     private final RouteJobWorker worker;
     private final ThreadPoolTaskExecutor executor;
 
-    private final ObjectProvider<RouteGenerationService>
-            generationServiceProvider;
-
     private final Set<UUID> submittedJobs =
             ConcurrentHashMap.newKeySet();
 
@@ -55,24 +50,16 @@ public class RouteJobDispatcher {
             RouteJobTransactionService transactionService,
             RouteJobWorker worker,
             @Qualifier("routeJobExecutor")
-            ThreadPoolTaskExecutor executor,
-            ObjectProvider<RouteGenerationService>
-                    generationServiceProvider) {
+            ThreadPoolTaskExecutor executor) {
 
         this.jobRepository = jobRepository;
         this.transactionService = transactionService;
         this.worker = worker;
         this.executor = executor;
-        this.generationServiceProvider =
-                generationServiceProvider;
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
-
-        if (generationServiceProvider.getIfAvailable() == null) {
-            return;
-        }
 
         recoverInterruptedJobs();
 
